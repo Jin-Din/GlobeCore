@@ -56,6 +56,8 @@ OpenGL ES 2.0 绘制全部在 native 完成，并内联编译了 GDAL/OGR、PROJ
 - @Jin exp1e~exp1h 系列仍按实验提交管理，开关与回退方式见 `docs/jin-modification-records.md` 第五节
 - @Jin 天地图 4490 注记字小已由 `geoSourceLevelBias=-1` 解决（清晰、字号对齐 3857）；残余高纬 sec(φ)≈1.2 倍轻微垂直拉高为 c 切片像元扁率的服务固有特性，`geoVerticalCompensation` 补偿能力已实现但实验封存（默认 1.0），专项讨论后再启用；注意 serviceZoomOffset 负档会 GPU 放大模糊、不用于字号修复
 - @Jin 未解决待办：陕西省级大面 3D 地形遮挡；4490 高纬轻微拉高的补偿定稿（geoVerticalCompensation 封存中）；Android JNI 补 TileLayerOptions（zoomOffset/geoVerticalCompensation）；高斯泼溅 GLB 点云管线；heightOffset 步进节流防抖；政务版陕西底图（地址待核实）；Android JNI/Kotlin 移植 addTileLayerWithLayerOptions/addTileset3DWithOptions（含 3D Tiles 系列入口，C++ 核心已双端共用）
+- @Jin 待办：upstream(z-gis/GlobeCore) 0.1.5 同步**暂缓**（2026-11-13 评估）。上游仅增 GeoPackage（强依赖真 GDAL，仅 full 包可用，lite 需补桩）、版本单一真源、长按透传；试合并 12 文件 16 冲突块，手势/TypedArray 本地实现更优须保留。完整冲突分级、LITE 风险与日后同步执行清单见 `docs/design/upstream-sync-assessment.md`
+- @Jin 提案（2026-11-17，未动工）：将业务耦合的七表 GeoPackage 读写改造为 `gcbridge` 通用 GPKG CRUD（建库/建表/要素增删改查/批量事务，GeoJSON 传输，JNI+NAPI 双端薄封装，LITE 补桩），七表工程读写下沉为适配层且磁盘格式不变；架构、API 签名、风险与分期见 `docs/design/generic-geopackage-api-proposal.md`
 - @Jin 原“全局 LOD 偏移改造为单图层参数”待办已于 2026-11-11 完成（`setLayerZoomOffset`，Harmony 全链路 + API 文档）
 - @Jin 3D Tiles(b3dm) 已随 `feature/3dtiles-b3dm` 合入主线（2026-11-11），仍按实验能力管理：纹理解码已通，PBR/i3dm/pnts/cmpt、要素拾取、磁盘缓存、高斯泼溅未支持，回退方式见 `docs/jin-modification-records.md` 与 `docs/design/3dtiles-b3dm-plan.md`
 
@@ -672,7 +674,7 @@ cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build b
     - 既有 setter（`setLayerZoomOffset`/`setTileset3DHeightOffset`）全部保留并可运行时覆盖初值；options 缺省或恒为 0 时旧行为完全不变，删除 WithOptions 接线即可整体回退；真机验证见 `docs/jin-modification-records.md` 第七节。Android JNI/Kotlin 入口（含 3D Tiles 系列）待移植，已列入待办。
   > 维护约定：**每次改动定稿后同步更新本版本说明**（与代码提交同批），未发版工作累积在本条，发版时再改版本号与“当前发布”标记。
 - **0.1.4.0（当前发布）**：三项合入——
-  ① **GeoPackage 工程读写**：新增 `bridge/geopackage_io.cpp`，OGR GPKG 驱动实现工程文件（七表：tracks / measures / photos / media_groups / survey_plots / project_meta / layer_refs）整体读写，Kotlin/ArkTS 侧以 JSON 跨桥传输；写入整文件 tmp+rename **原子替换**，五张要素表 **SetFID 落盘**使记录 id 持久化（重写不重编号），读侧缺列宽容回退、写侧整文件重建自动升级 schema；
+  ① **GeoPackage 工程读写**：新增 `bridge/geopackage_io.cpp`，OGR GPKG 驱动实现工程文件（七表：tracks / measures / photos / media_groups / survey_plots / project_meta / layer_refs）整体读写，Kotlin/ArkTS 侧以 JSON 跨桥传输；七表完整字段定义、JSON 键映射与制作验收口径见 `docs/design/geopackage-schema.md`（@Jin 2026-11-17 整理）；写入整文件 tmp+rename **原子替换**，五张要素表 **SetFID 落盘**使记录 id 持久化（重写不重编号），读侧缺列宽容回退、写侧整文件重建自动升级 schema；
   ② **着色器精度修复**：顶点着色器中 `vNormal`/`vViewDir` 归一化移至顶点阶段，避免 `mediump` varying 插值大数值 ECEF 坐标丢精度，修复真机 3D 光照无明暗过渡问题（模拟器 SwiftShader 不受影响）；
   ③ **瓦片缓存 MBTiles 后端**：`TileCache` baseDir 以 `.mbtiles` 结尾即走 SQLite 单文件后端（WAL、TMS y 翻转、标准 tiles/metadata 表），tiles 表带扩展列 `added_at`（入库时间 Unix 秒，新建即带、老库打开自动 ALTER 补列、旧行 NULL=未知）；目录式 `<z>/<x>_<y>.tile` 旧布局保留可用，双后端按路径后缀分派。
   v0.1.4.0 tag 后追加（未重新打版）：鸿蒙 HAR CMake 补齐 11 个落后引擎源（修复 `libglobecore.so`
