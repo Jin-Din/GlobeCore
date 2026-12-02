@@ -23,6 +23,14 @@
       },
       {
         "name": "release"
+      },
+      // @Jin lite/full 构建形态：模块侧 buildModeBinder 将两者映射到同名 buildOption，
+      // 用于在同一工程内产出 -lite / -full 两种 HAR，无需拆分 build-profile 文件。
+      {
+        "name": "lite"
+      },
+      {
+        "name": "full"
       }
     ]
   },

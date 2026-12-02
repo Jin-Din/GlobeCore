@@ -28,7 +28,7 @@ namespace globecore {
 // 每次准备重建 HAR 前，把 GLOBECORE_BUILD_ID 改成一个全新的唯一串（例如末尾序号 +1，或带上你自定义的标记）。
 // 装机日志出现该串 = 跑的确实是你这次改过、并重新构建 + 重新链接的 HAR；
 // 未出现 / 仍是旧串 = app 还在用旧 HAR（引擎源码根本没进设备）。改完务必：重建 HAR → app Sync/ohpm 重新链接 → 卸载重装。
-#define GLOBECORE_BUILD_ID "v0.1.5-20261113-zoomoffset1" // @Jin 构建核对：serviceZoomOffset(Renderer 级)移除，zoomOffset 承接 geoSourceLevelBias 选源语义 // @Jin T9 定稿：捏合降单指基准重建+grace 防窜动，诊断日志已全部移除。
+#define GLOBECORE_BUILD_ID "v0.1.5-20261120-polydrape1" // @Jin polygon-terrain-drape：本地面状层接入 DEM 贴地（kExperimentalLocalPolygonTerrainDrape，实验可回退）；历史 ID 见 docs/jin-modification-records.md。
 
 // 祖先链请求深度帽：叶子只向上请求 4 级。更深的祖先拉伸 >16× 已无兜底价值，而链条请求数是
 // 数量倍增器；尤其无金字塔栅格源，低级别粗瓦源窗口≈整幅（单块秒级～十几秒），砍深度直接减掉
@@ -40,6 +40,9 @@ constexpr int kAncestorChainDepth = 2;
 constexpr bool kExperimentalAdaptiveUploadBudget = true;
 // @Jin 实验开关：在线 GeoJSON 普通 VectorLayer 在 3D 下也走 DEM 贴地烘焙；效果不佳可改 false 回退到椭球面路径。
 constexpr bool kExperimentalRemoteVectorTerrainDrape = true;
+// @Jin polygon-terrain-drape 实验总开关：本地文件/inline 字符串的 Polygon 层（含描边与面线点混合层）在 3D 下走 DEM 贴地烘焙；
+// @Jin 改 false 即回退 main 的椭球平面旧路径，无数据迁移、无公开 API 变化。
+constexpr bool kExperimentalLocalPolygonTerrainDrape = true;
 constexpr double kRemoteDrapeMaxCameraAltMeters = 500000.0; // @Jin drape23 高空只走平面矢量，低于 500km 再贴地重建，避免全球视角为整省大面同步采 DEM。
 // @Jin 单帧上传上限按“张数 + RGBA 字节”双约束，所有瓦片层共用，而不是每层各自 32 张。
 constexpr int kInteractiveTextureUploadTiles = 4; // @Jin exp1 真机复测：6 张/帧仍有 26~29ms，降到 4 张优先保证手势帧率。
@@ -3978,6 +3981,17 @@ bool Renderer::isExperimentalLocalDrapedLineLayer(const VectorLayer &vl) const {
            geom.pointCoords.empty();
 }
 
+// @Jin polygon-terrain-drape：本地面状贴地实验门控，与 isExperimentalLocalDrapedLineLayer 对称。
+// @Jin 覆盖本地文件（shp/kml/geojson/gpkg 等格式无关）与 addGeoJSONLayer 的 data 字符串面；
+// @Jin 仅描边面（透明填充不生成 fillVerts）同样接管；混合层不排除——共享烘焙函数只对 DEM 直接命中的点/图标抬升，未命中保持平面。
+bool Renderer::isExperimentalLocalDrapedPolygonLayer(const VectorLayer &vl) const {
+    const VectorGeometry &geom = vl.geom;
+    return kExperimentalLocalPolygonTerrainDrape &&
+           !vl.isOverlay &&
+           !vl.remoteVectorSource &&
+           (!geom.fillVerts.empty() || !geom.outlineVerts.empty());
+}
+
 uint64_t Renderer::overlayDrapedTerrainSignature(const VectorLayer &vl) const {
     const VectorGeometry &geom = vl.geom;
     if (!geom.hasGeoBounds) return 0; // @Jin 旧几何/测试数据没有经纬度 bbox 时不做贴地自动重建。
@@ -4014,7 +4028,8 @@ bool Renderer::overlayHasTerrainCoverage(const VectorLayer &vl) const {
     const VectorGeometry &geom = vl.geom;
     if (!geom.hasGeoBounds) return false;
     const bool localDrapedLine = isExperimentalLocalDrapedLineLayer(vl); // @Jin drape36：本地省级纯线也等待精细 DEM，避免全球粗瓦片触发烘焙。
-    const bool largeDrapedFile = vl.remoteVectorSource || localDrapedLine; // @Jin drape36：大跨度文件线与在线大面共用精细覆盖门限。
+    const bool localDrapedPolygon = isExperimentalLocalDrapedPolygonLayer(vl); // @Jin polygon-terrain-drape：本地面同样等待精细 DEM，避免 z0 粗地形触发整层烘焙。
+    const bool largeDrapedFile = vl.remoteVectorSource || localDrapedLine || localDrapedPolygon; // @Jin drape36/polygon-terrain-drape：大跨度文件线、本地面与在线大面共用精细覆盖门限。
     constexpr double kPadDeg = 0.002; // @Jin 与签名外扩保持一致，DEM 瓦片边缘也能触发贴地路径。
     const double lonMin = geom.geoLonMin - kPadDeg;
     const double lonMax = geom.geoLonMax + kPadDeg;
@@ -4042,7 +4057,8 @@ void Renderer::uploadGlobeRemoteDrapedChunks(VectorLayer &vl) {
     const Vec3 anchor = worldXYToCartesian(ox, oy, 0.0);
     vl.globeAnchor = anchor;
     const bool localDrapedLine = isExperimentalLocalDrapedLineLayer(vl); // @Jin drape36：本地纯线复用大图层 DEM 烘焙通路。
-    const bool largeDrapedVector = vl.remoteVectorSource || localDrapedLine; // @Jin drape36：远程大面和本地大线共享运动延迟/精细索引策略。
+    const bool localDrapedPolygon = isExperimentalLocalDrapedPolygonLayer(vl); // @Jin polygon-terrain-drape：本地面（含描边/混合层）复用同一 DEM 烘焙通路。
+    const bool largeDrapedVector = vl.remoteVectorSource || localDrapedLine || localDrapedPolygon; // @Jin drape36/polygon-terrain-drape：远程大面、本地大线与本地面共享运动延迟/精细索引策略。
     vl.globeDraped = false; // @Jin 先按旧深度策略初始化；若本层实际采到 DEM，再在烘焙结束后切为贴地绘制策略。
     vl.globeRemoteLargeDrapeMode = largeDrapedVector; // @Jin drape36：进入 draped 烘焙即代表当前处于低空贴地门限内。
 
@@ -4474,7 +4490,7 @@ void Renderer::uploadGlobeRemoteDrapedChunks(VectorLayer &vl) {
 
     auto buildStroke = [&](const std::vector<float> &src, const std::vector<std::pair<int, int>> &ranges,
                           std::vector<VectorLayer::GlobeChunk> &chunks) {
-        const bool markLocalLineChunksDraped = localDrapedLine; // @Jin drape36c：本地纯线最终采高 chunk 逐块关闭地形深度，避免整层状态切换时闪烁。
+        const bool markLocalLineChunksDraped = localDrapedLine || localDrapedPolygon; // @Jin drape36c/polygon-terrain-drape：本地纯线与本地面描边的最终采高 chunk 逐块关闭地形深度，避免面已贴地而描边仍被地形埋住。
         // @Jin 洞环数量很少（省级样例 7 段、太白山样例 1 段）时，每段独立一个 GL_TRIANGLE_STRIP chunk，
         // @Jin 完全不做环间 degenerate bridge，从机制上消除外环/洞环之间的多余连线；大图层仍回退合批。
         const bool separateStrokeRanges = largeDrapedVector && ranges.size() <= 64; // @Jin drape36：本地 MultiLineString 各环也独立成 chunk，避免外环/洞线之间产生退化桥杂线。
@@ -5134,17 +5150,19 @@ void Renderer::uploadGlobeVecChunks(VectorLayer &vl) {
     if (vl.globeUploadDone) return;
     // @Jin drape36：动态 overlay、在线 GeoJSON 大面、本地纯线层仅在当前缓存存在精细相交 DEM 时烘焙；地形加载前先走平面路径。
     const bool localDrapedLine = isExperimentalLocalDrapedLineLayer(vl); // @Jin drape36：本地纯线实验候选。
-    const bool largeDrapedVector = vl.remoteVectorSource || localDrapedLine; // @Jin drape36：两类大跨度文件层共享门限和运动延迟。
+    const bool localDrapedPolygon = isExperimentalLocalDrapedPolygonLayer(vl); // @Jin polygon-terrain-drape：本地面状实验候选（File/Data 来源同构，无需区分 SourceKind）。
+    const bool largeDrapedVector = vl.remoteVectorSource || localDrapedLine || localDrapedPolygon; // @Jin drape36/polygon-terrain-drape：大跨度文件层共享门限和运动延迟。
     const bool candidateTerrainDrape =
             vl.isOverlay || (kExperimentalRemoteVectorTerrainDrape && vl.remoteVectorSource) ||
-            localDrapedLine; // @Jin drape36：普通本地纯线进入 DEM 贴地候选。
+            localDrapedLine || localDrapedPolygon; // @Jin drape36/polygon-terrain-drape：普通本地纯线与本地面进入 DEM 贴地候选。
     const double currentCameraAlt = nav_.camera().altitude;
     const bool cameraWithinLargeDrapeAltitude =
             vl.isOverlay || currentCameraAlt <= kRemoteDrapeMaxCameraAltMeters; // @Jin drape36：overlay 不受高度门限影响；远程大面/本地大线高空降级。
     const bool deferLargeDrapeDuringMotion = largeDrapedVector &&
                                              (nav_.isInteracting() || cameraFlightBudgetActive()); // @Jin drape36：手势/flyTo 中先上低成本平面 VBO，停下后再烘焙 DEM。
-    const bool provisionalLocalLineAboveTerrain =
-            localDrapedLine && cameraWithinLargeDrapeAltitude && !terrainCache_.empty(); // @Jin drape36c：已有地形数据但精细 DEM 未齐/仍在 flyTo 时，临时平面线先盖过地形，避免一批批地形三角面把线反复埋住。
+    const bool provisionalLocalVectorAboveTerrain =
+            (localDrapedLine || localDrapedPolygon) && cameraWithinLargeDrapeAltitude &&
+            !terrainCache_.empty(); // @Jin drape36c/polygon-terrain-drape：已有地形但精细 DEM 未齐/仍在 flyTo 时，临时平面描边先盖过地形，避免地形三角面把线/面描边反复埋住；平面 fill chunk 仍保留深度测试。
     const bool wantsTerrainDrape = candidateTerrainDrape && cameraWithinLargeDrapeAltitude &&
                                    !deferLargeDrapeDuringMotion && overlayHasTerrainCoverage(vl);
     if (wantsTerrainDrape) {
@@ -5303,7 +5321,7 @@ void Renderer::uploadGlobeVecChunks(VectorLayer &vl) {
                 if (separateRanges) {
                     if (chunks.size() < kGlobeMaxChunks) {
                         VectorLayer::GlobeChunk chunk = uploadGlobeChunk(rangeVerts, rangeBB, kGlobeStrokeFloatsPerVertex); // @Jin 外环/洞环物理分离，不插入任何跨环顶点。
-                        chunk.terrainDraped = chunk.terrainDraped || provisionalLocalLineAboveTerrain; // @Jin drape36c：过渡期平面线 chunk 临时关闭对地形的深度测试。
+                        chunk.terrainDraped = chunk.terrainDraped || provisionalLocalVectorAboveTerrain; // @Jin drape36c/polygon-terrain-drape：过渡期平面线/面描边 chunk 临时关闭对地形的深度测试。
                         chunks.push_back(chunk);
                     }
                     continue;
@@ -5323,19 +5341,19 @@ void Renderer::uploadGlobeVecChunks(VectorLayer &vl) {
             }
             if (!verts.empty() && chunks.size() < kGlobeMaxChunks) {
                 VectorLayer::GlobeChunk chunk = uploadGlobeChunk(verts, bb, kGlobeStrokeFloatsPerVertex);
-                chunk.terrainDraped = chunk.terrainDraped || provisionalLocalLineAboveTerrain; // @Jin drape36c：过渡期合批平面线同样临时保持在地表之上。
+                chunk.terrainDraped = chunk.terrainDraped || provisionalLocalVectorAboveTerrain; // @Jin drape36c/polygon-terrain-drape：过渡期合批平面线/面描边同样临时保持在地表之上。
                 chunks.push_back(chunk);
             }
         };
         // 描边/线组切片 = 首末要素的 range 区间（零长要素无数据，跨越无害，同 2D 口径）
         const size_t oStart = static_cast<size_t>(sF.outRangeStart);
         const size_t oEnd = static_cast<size_t>(sL.outRangeStart) + static_cast<size_t>(sL.outRangeCount);
-        const bool separateOutlineRanges = (vl.remoteVectorSource || localDrapedLine) && (oEnd - oStart) <= 64; // @Jin drape36：运动中临时平面线也保持分环独立。
+        const bool separateOutlineRanges = (vl.remoteVectorSource || localDrapedLine || localDrapedPolygon) && (oEnd - oStart) <= 64; // @Jin drape36/polygon-terrain-drape：运动中临时平面线/面描边也保持分环独立。
         buildStrokeGroup(geom.outlineVerts, geom.outlineRanges, oStart, oEnd,
                          geom.outlineAlt, geom.outlineMode, vl.globeOutlineChunks, separateOutlineRanges);
         const size_t lStart = static_cast<size_t>(sF.lineRangeStart);
         const size_t lEnd = static_cast<size_t>(sL.lineRangeStart) + static_cast<size_t>(sL.lineRangeCount);
-        const bool separateLineRanges = (vl.remoteVectorSource || localDrapedLine) && (lEnd - lStart) <= 64; // @Jin drape36：本地纯线的临时平面 VBO 也不做跨段桥接。
+        const bool separateLineRanges = (vl.remoteVectorSource || localDrapedLine || localDrapedPolygon) && (lEnd - lStart) <= 64; // @Jin drape36/polygon-terrain-drape：本地纯线/本地面混合层的临时平面 VBO 也不做跨段桥接。
         buildStrokeGroup(geom.lineVerts, geom.lineRanges, lStart, lEnd,
                          geom.lineAlt, geom.lineMode, vl.globeLineChunks, separateLineRanges);
         vl.globeUploadFeat = next;
@@ -5500,10 +5518,11 @@ bool Renderer::renderGlobeVectors3D(const Navigator::Camera3D &cam, const Matrix
         }
         if (!vectorLayerShown(vl, camLevel) || vl.geom.empty()) continue;
         const bool localDrapedLine = isExperimentalLocalDrapedLineLayer(vl); // @Jin drape36：每帧用几何内容判断是否为本地纯线实验层。
-        const bool largeDrapedVector = vl.remoteVectorSource || localDrapedLine; // @Jin drape36：大面/大线共用签名防抖和高度门限。
+        const bool localDrapedPolygon = isExperimentalLocalDrapedPolygonLayer(vl); // @Jin polygon-terrain-drape：每帧判断是否为本地面状实验层。
+        const bool largeDrapedVector = vl.remoteVectorSource || localDrapedLine || localDrapedPolygon; // @Jin drape36/polygon-terrain-drape：大面/大线/本地面共用签名防抖和高度门限。
         const bool usesTerrainDrapedChunks =
             vl.isOverlay || (kExperimentalRemoteVectorTerrainDrape && vl.remoteVectorSource) ||
-            localDrapedLine; // @Jin drape36：精细地形到达后允许触发本地纯线重建。
+            localDrapedLine || localDrapedPolygon; // @Jin drape36/polygon-terrain-drape：精细地形到达后允许触发本地纯线/本地面重建。
         // @Jin DEM 批量到达时签名会连续变化；大图层等待签名稳定后再重建，避免每到一块地形就烘焙一次省级面/省界。
         if (usesTerrainDrapedChunks && vl.globeUploadDone) {
             const uint64_t nextSignature = overlayDrapedTerrainSignature(vl);
@@ -5719,8 +5738,9 @@ bool Renderer::renderGlobeVectors3D(const Navigator::Camera3D &cam, const Matrix
             if (!vectorLayerShown(vl, camLevel)) continue;
             // @Jin drape36c：默认恢复深度测试；具体 overlay/远程大面按 vl.globeDraped，本地纯线过渡 chunk 按 ch.terrainDraped 在 drawStripChunks 内逐块切换。
             glEnable(GL_DEPTH_TEST);
-            const bool provisionalLocalLineDepthSkip = isExperimentalLocalDrapedLineLayer(vl) &&
-                                                       !terrainCache_.empty(); // @Jin drape36e：z3~z5 等高空视角不做全省 DEM 重建，但只要地形已启用就临时跳过线的地形深度测试，避免粗地形瓦片遮挡省界。
+            const bool provisionalLocalStrokeDepthSkip =
+                    (isExperimentalLocalDrapedLineLayer(vl) || isExperimentalLocalDrapedPolygonLayer(vl)) &&
+                    !terrainCache_.empty(); // @Jin drape36e/polygon-terrain-drape：z3~z5 等高空视角不做全省 DEM 重建，但只要地形已启用就临时跳过线/面描边的地形深度测试，避免粗地形瓦片遮挡省界与面轮廓。
             // 描边/线宽与 2D 同口径：style.outlineWidth/lineWidth 直接当像素宽度处理（无 density），
             // 取一半得像素半宽，shader 里乘 side 与 miter 后除视口得 NDC 偏移。
             // 逐层 uOffset = 本层固定锚点 − eye（平移只改此 uniform，不重建顶点）
@@ -5732,8 +5752,8 @@ bool Renderer::renderGlobeVectors3D(const Navigator::Camera3D &cam, const Matrix
             glUniform1f(gsUVecAlt_, vecAlt);
             const float oHalfPx = static_cast<float>(vl.style.outlineWidth) * 0.5f;
             const float lHalfPx = static_cast<float>(vl.style.lineWidth) * 0.5f;
-            drawStripChunks(vl.globeOutlineChunks, oHalfPx, vl.globeDraped); // @Jin drape36d：本地纯线无 outline，overlay/远程大面继续使用整层策略。
-            drawStripChunks(vl.globeLineChunks, lHalfPx, vl.globeDraped || provisionalLocalLineDepthSkip); // @Jin drape36d：最终 drape 或第一批 DEM 到达后的过渡期均关闭对线的地形深度遮挡。
+            drawStripChunks(vl.globeOutlineChunks, oHalfPx, vl.globeDraped || provisionalLocalStrokeDepthSkip); // @Jin drape36d/polygon-terrain-drape：最终 drape 或高空过渡期均关闭对面描边的地形深度遮挡；本地纯线无 outline 不受影响。
+            drawStripChunks(vl.globeLineChunks, lHalfPx, vl.globeDraped || provisionalLocalStrokeDepthSkip); // @Jin drape36d：最终 drape 或第一批 DEM 到达后的过渡期均关闭对线的地形深度遮挡。
         }
         glDisableVertexAttribArray(gsAPrev_);
         glDisableVertexAttribArray(gsACur_);

@@ -65,7 +65,7 @@ OpenGL ES 2.0 绘制全部在 native 完成，并内联编译了 GDAL/OGR、PROJ
 **工程约定**
 
 - @Jin Harmony 分发包文件名强制带 `-lite`/`-full` 形态标记；打包需求未明确形态时必须先确认（完整规则见根 `AGENTS.md`）
-- @Jin Harmony 标准 .har 出包链路已打通（2026-11-11）：独立工程 `globecore-harmonyos/` 执行 `createVersionedHar`，hvigorfile 插件自动按 GLOBECORE_LITE 追加 -lite/-full 后缀；HAR 内版本号须为合法 semver（0.1.5-dev，非四段 0.1.5.0-dev）；实测记录见 `docs/design/harmony-har-packaging-plan.md` 第 6 节
+- @Jin Harmony 标准 .har 出包链路已打通（2026-11-11；2026-12-02 升级为 lite/full 双构建模式）：独立工程 `globecore-harmonyos/` 执行 `createVersionedHar`，hvigorfile 插件按实际 `-p buildMode=lite|full` 追加 -lite/-full 后缀；HAR 内版本号须为合法 semver（0.1.5-dev，非四段 0.1.5.0-dev）；命令、依赖前提与切形态注意事项见「演示工程 globecore-harmonyos」的 lite/full 小节，完整记录见 `docs/jin-modification-records.md` 第十三节
 
 ## 它是干什么的
 
@@ -77,7 +77,7 @@ SDK**。
 ### SDK 能力速查（@Jin = 本库在原作者 0.1.4 基础上改造/新增）
 
 > @Jin 基线：上游 @zys/globecore 0.1.4（提交 7eb0e4a）。标 **@Jin** 的条目为本库改造或新增，未标注者为原作者既有能力；3D Tiles(b3dm) 仍在 feature/3dtiles-b3dm 分支实验，未进入主线，不在此表。
-> @Jin HarmonyOS NEXT 分发包默认 **GLOBECORE_LITE=ON**（文件名带 `-lite`）：在线瓦片（含 4490）、三维地形、GeoJSON（本地/在线）、叠加层、拾取均可用；GDAL/PROJ 系能力（本地 shp/kml/tif 直读、PROJ 转换、NativeVector 文件 IO、图层元信息）为桩，需 GLOBECORE_LITE=OFF 全量包。详见 `docs/api/harmony-api-guide.html` 顶部「构建形态声明」。
+> @Jin HarmonyOS NEXT 提供 **lite / full 双构建**（`-p buildMode=lite|full`，缺省 lite）：lite（文件名带 `-lite`）下在线瓦片（含 4490）、三维地形、GeoJSON（本地/在线）、叠加层、拾取均可用；GDAL/PROJ 系能力（本地 shp/kml/tif 直读、PROJ 转换、NativeVector 文件 IO、图层元信息）为桩。full（文件名带 `-full`）链接 GDAL/PROJ/libkml 后开放上述本地文件与坐标转换能力。详见 `docs/api/harmony-api-guide.html` 顶部「构建形态声明」。
 
 | # | 模块 | 能力（简述） | 来源 | 主要入口（Harmony/Android 同名门面） |
 |---|---|---|---|---|
@@ -619,13 +619,52 @@ hdc file send D:\data\sample.shp /data/app/el2/100/base/com.zys.globecore.harmon
 
 （需开发者模式 + root / `hdc shell mount -o remount,rw`；无样例文件时底图功能不受影响，仅 toast 提示。）
 
-编译前提：先完成「0 → 1」鸿蒙分支（`build-all.sh --target ohos` 产出 `build-scripts/out/ohos`），
-否则 CMake 报找不到 `.a`。常见问题：
+编译前提：lite 需要 curl/sqlite/minizip/expat/z 静态库；full 还需 GDAL/PROJ/libkml/uriparser。
+本次可直接使用已回拷的全量依赖目录 `E:\WorkBuddy\qt_ohos_map_sdk\build\ohos-deps\export\arm64-v8a`；
+若自行重建，执行 `build-all.sh --target ohos` 产出 `build-scripts/out/ohos`（旧布局）或按
+`build-scripts/OHOS-FULL-DEPS.md` 的 Linux/OHOS 流程落位。常见问题：
 - **`cannot find -lxxx` / IMPORTED 库不存在**：鸿蒙 `.a` 未产出，或 ABI 目录名与 `OHOS_ARCH` 不一致。
 - **`dlopen failed: libglobecore.so`**：HAR 打包未含目标 ABI 的 so；真机 `arm64-v8a`，模拟器 `x86_64`。
 - **坐标转换全部返回 null**：漏了第三步 `initProjData`；升级 PROJ 数据需先清应用数据（解压按
   「文件已存在即跳过」）。
 - **日志查看**：`hdc shell hilog | findstr GlobeCore`（引擎 `Log.h` 鸿蒙分支统一走 hilog，TAG=globecore）。
+
+#### @Jin lite / full 双构建模式（2026-12-02）
+
+模块只维护一份 `build-profile.json5`：根工程 `app.buildModeSet` 声明 `lite`、`full`，
+模块 `buildOptionSet` 分别定义 `-DGLOBECORE_LITE=ON/OFF`，再由 `buildModeBinder` 映射到
+`default` target。`createVersionedHar` 从实际 `buildMode` 决定产物后缀，不再从配置文件
+全文匹配第一个 `GLOBECORE_LITE` 值。
+
+```bat
+cd E:\WorkBuddy\qt_ohos_map_sdk\vendor\GlobeCore\globecore-harmonyos
+set DEVECO_SDK_HOME=C:\Program Files\Huawei\DevEco Studio\sdk
+"C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.bat" clean --no-daemon
+
+:: lite（缺省形态）
+"C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.bat" --mode module -p module=globecore@default -p product=default -p buildMode=lite createVersionedHar --no-daemon
+
+:: full
+"C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.bat" --mode module -p module=globecore@default -p product=default -p buildMode=full createVersionedHar --no-daemon
+```
+
+- 产物目录：`library/build/default/outputs/default/`；命名固定为
+  `globecore-<version>-lite.har` / `globecore-<version>-full.har`。
+  本次双产物另归档到 `E:\WorkBuddy\qt_ohos_map_sdk\build\ohos-har\`。
+- **切换 lite/full 前必须执行一次 `hvigorw clean`**：hvigor 虽为两种 buildMode 建立独立
+  `.cxx` CMake 缓存，但最终 `libglobecore.so` 输出到同一个
+  `build/default/intermediates/cmake/default/obj/arm64-v8a/`。不清缓存时 Ninja 可能因旧产物
+  时间戳更新而跳过重新链接，导致 HAR 被错误标成目标形态。
+- lite 依赖：`libcurl.a`、`libsqlite3.a`、`libminizip.a`、`libexpat.a`、`libz.a`（及可选 mbedTLS）。
+- full 额外依赖：`libgdal.a`、`libproj.a`、6 个 `libkml*.a`、`liburiparser.a`；
+  本次预编译产物位于
+  `E:\WorkBuddy\qt_ohos_map_sdk\build\ohos-deps\export\arm64-v8a\{lib,include,share}`，
+  版本矩阵、校验与服务器备份位置见 `build-scripts/OHOS-FULL-DEPS.md`。
+  工程头已落位到 `globecore/src/main/cpp/include`，`proj.db` 已落位到
+  `globecore-harmonyos/library/src/main/resources/rawfile/proj`。
+- 出包后实证：lite 的真实 GDAL/OGR/PROJ 动态符号应为 0（未 strip 产物含
+  `readLiteGeoJsonFile`）；full 的 `llvm-nm -D` 应含 `GDALOpen`、`GDALAllRegister`、
+  `RegisterOGRLIBKML`、`OGRRegisterAll`；两者 ELF 架构均为 AArch64。
 
 ## 桌面宿主（globecore-desktop）
 
@@ -648,7 +687,7 @@ cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build b
 
 ## 版本说明
 
-- **0.1.5.0（开发中，未发版；主线分支 `main`，在途分支 `fix/3d-gesture-low-altitude`）**：三维地形、手势稳定性与瓦片调度专项——
+- **0.1.5.0（开发中，未发版；主线分支 `main`，在途分支 `feature/polygon-terrain-drape`）**：三维地形、手势稳定性与瓦片调度专项——
   ① **三维地形（quantized-mesh v1.0）**：新增宿主侧 DEM 注入通路 `setTerrainTile/clearTerrain`，引擎按服务瓦片真实 bbox 全局共享并采样多块 DEM（墨卡托渲染瓦片与 EPSG:4326 地理网格边界不重合，改单块粗 DEM 外推为四角/边中点收集全部相交服务瓦片）；`QuantizedMesh` 索引改按规范 **high-watermark** 解码（`index=highest-code; code==0 则 highest++`），修正此前山脊/沟谷整体错位；地形细分提升（24 分格/瓦片），DEM 解码在 GL 线程逐帧削峰（每帧 3 块、余留回队并驱动 WHEN_DIRTY 连续出帧），地形瓦片改 **静态 VBO + LRU512**、着色器以 `uRtcOffset/uTileCenter` 取代逐顶点 `uEye`，稳态浏览零顶点重建零重传；
   ② **双指缩放抬手跳变修复**：根因为多指→单指切换时残余孤立的单帧巨幅 panBy（真机实测最大约 1643px）。ArkTS 识别器层（`MapGestures`）改为 Up 只删除抬起手指 id 而不全量重建手指表、单指独立平移基准、多指转单指 4 帧宽限窗口（60vp）与常规 100vp 单步钳制、fling 速度钳 6000vp/s 与 dt 钳 32ms；native `Navigator::panByPixels` 增加单帧 >200px 静默丢弃作 2D/3D 通用兜底；
   ③ **瓦片请求与初始加载优化**：`TileLoader` 新增视口代际 `beginView(signature)`（2D 用可见范围签名、3D 用排序后可见瓦片集签名），视口集合不变的补帧保留队列、集合变化即丢弃未开工排队项与旧就绪字节，在途同 key 若仍被新视口需要则升级代际复用，`drainReady` 只接收当前代际、单帧 32 张上传预算不被旧视口抢占，`hasPendingOrReady` 计入在途任务；在线瓦片层 worker 调为 6、祖先链深度收敛为 2，并增加 cache/network/failed 聚合统计日志。**首屏粗瓦优先**：2D/3D 请求投递顺序改为先 z-2、再 z-1，最后可见叶，在线 XYZ 源 worker 出队同步采用低 z 优先（本地 GDAL 栅格仍高 z 优先，避免慢粗瓦堵死），冷启动时先以少量祖先瓦完整低清覆盖再由叶子替换变清。真机清缓存日志确认首批处理顺序为 z11 → z12 → z13；早期版本单层瓦片由约 965 块（横跨 z8~13）降至 204 块（z13 叶 + 两级祖先），二次启动全部命中磁盘缓存（network=0）；
@@ -672,6 +711,7 @@ cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build b
     - 3D Tiles：C++ 新增 `Tileset3DOptions{heightOffset}` 与 `addTileset3D(url, opts)` 重载，旧单参入口以 nullptr 委托保留；Harmony 新增 `addTileset3DWithOptions(url, {heightOffset})`，建层后立即写入图层原子量、下一帧 uniform 生效；
     - 同步修复一个启动崩溃：`addTileLayer` 在 `std::move(layer)` 后的日志仍解引用空 `unique_ptr`（SIGSEGV @0x7c），改为 move 前把偏移落本地变量；
     - 既有 setter（`setLayerZoomOffset`/`setTileset3DHeightOffset`）全部保留并可运行时覆盖初值；options 缺省或恒为 0 时旧行为完全不变，删除 WithOptions 接线即可整体回退；真机验证见 `docs/jin-modification-records.md` 第七节。Android JNI/Kotlin 入口（含 3D Tiles 系列）待移植，已列入待办。
+  ⑳ @Jin **本地面状要素 3D 地形贴地 polygon-terrain-drape（实验性/可回退，构建核对 `v0.1.5-20261120-polydrape1`，P0/P1/P2 真机分级已通过）**：修复 3D 地形开启后本地文件来源（shp/kml/geojson/gpkg 等格式无关）与 `addGeoJSONLayer` data 字符串的 Polygon/MultiPolygon 顶点停在椭球面、被地形深度测试剔除而埋入山体/整层不可见的问题。新增与 drape36 纯线门控对称的 `Renderer::isExperimentalLocalDrapedPolygonLayer()`（非 overlay、非在线源、含 fill/outline 即命中，覆盖仅描边面与面线点混合层），把本地面接入既有共享烘焙函数 `uploadGlobeRemoteDrapedChunks()`：自适应细分采高、10 万填充顶点预算、精细覆盖 ≤1° 门限、500km 高度门限、运动防抖（450ms/1200ms）与逐 chunk `terrainDraped` 深度策略全部复用；采到 DEM 的 chunk 关闭对地形的深度测试稳定盖在地表，未覆盖的平面 chunk 保留深度测试防穿透山体，面描边同步逐块贴地，混合层点/图标仅在 DEM 直接命中时抬升、未命中保持平面。改动集中在 `Renderer.{h,cpp}`，总开关 `kExperimentalLocalPolygonTerrainDrape=false` 即回到 main 椭球平面路径，无公开 API/文件格式/持久化变化；OHOS clang `-fsyntax-only` 在 full/lite 双宏口径下零警告通过。真机（5KLBB25911200313）分级验收：P0 本地文件混合层 `hits=3198/3198`、内联 data 层 `1627/1645`、太白山跨山脊面 `3915/3926`（烘焙高程 2119~3712m，与拔仙台量级吻合）；P1 小中面两次烘焙 87.4%/100% 命中、6~37ms；P2 陕西省级 MultiPolygon（外环 26891 点+3 洞、80952 填充顶点）10 万预算保护两次正确触发（`fillGuard=1`），跨 8 缩放级仅 2 次烘焙（防抖生效），命中 40.0%→87.7%、单轮 256~317ms 无卡死，z6/55° 省界连续贴合无破碎；2D↔3D 切换与 500km 门限回归正常、全程零崩溃。剩余 T7 混合点高差专项与 T8 拾取/双形态等回归见方案 7.5，任务分解与全部真机数据见 `docs/design/polygon-terrain-drape-proposal.md`。
   > 维护约定：**每次改动定稿后同步更新本版本说明**（与代码提交同批），未发版工作累积在本条，发版时再改版本号与“当前发布”标记。
 - **0.1.4.0（当前发布）**：三项合入——
   ① **GeoPackage 工程读写**：新增 `bridge/geopackage_io.cpp`，OGR GPKG 驱动实现工程文件（七表：tracks / measures / photos / media_groups / survey_plots / project_meta / layer_refs）整体读写，Kotlin/ArkTS 侧以 JSON 跨桥传输；写入整文件 tmp+rename **原子替换**，五张要素表 **SetFID 落盘**使记录 id 持久化（重写不重编号），读侧缺列宽容回退、写侧整文件重建自动升级 schema；

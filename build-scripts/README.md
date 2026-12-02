@@ -46,3 +46,10 @@ GDAL 3.7.0 的构建配置内联在 `build-all.sh` 末尾（CMake 参数含 libk
 运行环境（WSL2/Linux + NDK r23b；鸿蒙侧另需 OHOS NDK）、产物清单与完整的 0→1 步骤见仓库根
 [README.md](../README.md) 的「0 → 1 从零构建」章节。`.a`、生成的三方头与 PROJ 数据均不入版本库
 （见根 `.gitignore`）。
+
+<!-- @Jin 2026-12-02 全量依赖产物记录 -->
+## 全量依赖产物位置（2026-12-02）
+
+麒麟 V10 服务器交叉编译的 HarmonyOS NEXT arm64-v8a 全量依赖（GDAL/PROJ/libkml 等）
+已回拷本机。本机/服务器落位路径、版本矩阵、校验证据与重建方式见
+[OHOS-FULL-DEPS.md](OHOS-FULL-DEPS.md)。

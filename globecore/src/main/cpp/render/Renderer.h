@@ -330,6 +330,9 @@ private:
     void resetVectorGl();
     /// @Jin drape36：判断是否为实验性“本地文件纯线层”；仅该类图层复用 DEM drape，面/点/overlay 不受影响。
     bool isExperimentalLocalDrapedLineLayer(const VectorLayer &vl) const;
+    /// @Jin polygon-terrain-drape：判断是否为实验性“本地文件/inline 字符串面状层”（含仅描边面、面线点混合层）；
+    /// 与纯线门控对称，排除 overlay 与在线 URL 源，接入共享 DEM 烘焙函数，改开关 false 即回退椭球平面路径。
+    bool isExperimentalLocalDrapedPolygonLayer(const VectorLayer &vl) const;
 
     /// 释放全部矢量层的 GL VBO（须在 GL 线程调用）。
     void releaseVectorGl();

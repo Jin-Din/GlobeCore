@@ -50,11 +50,11 @@ ArkTS 门面只做转发，相机、瓦片、缓存、矢量三角剖分、GLES2
 <span class="badge b-jin">@Jin 改造</span> 在原有能力上改造增强；
 <span class="badge b-base">原生</span> 原作者既有能力；
 <span class="badge b-exp">实验</span> 已上线但保留回退开关，行为可能调整；
-<span class="badge b-lite">LITE 受限</span> 当前分发包为 GLOBECORE_LITE=ON 构建，该 API 在 LITE 下为桩实现或不可用。</div>
-<div class="lite-box"><b>@Jin 构建形态声明（2026-11-11）：</b>当前 HarmonyOS NEXT 分发包统一为 <b>GLOBECORE_LITE=ON</b>（文件名带 <code>-lite</code> 标记）。
-LITE 裁掉 GDAL/PROJ/libkml 依赖链：<b>在线 XYZ 瓦片（含 EPSG:4490）、三维地形、在线/本地 GeoJSON、叠加层、拾取、手势等全部可用</b>；
+<span class="badge b-lite">LITE 受限</span> 该 API 在 <code>-lite</code> 包中为桩实现或不可用，<code>-full</code> 包可用。</div>
+<div class="lite-box"><b>@Jin 构建形态声明（2026-12-02 更新）：</b>HarmonyOS NEXT 现提供 <b>lite / full 双构建</b>，由 hvigor 参数 <code>-p buildMode=lite|full</code> 选择（缺省 lite）。
+lite 包文件名带 <code>-lite</code>，裁掉 GDAL/PROJ/libkml 依赖链：<b>在线 XYZ 瓦片（含 EPSG:4490）、三维地形、在线/本地 GeoJSON、叠加层、拾取、手势等全部可用</b>；
 不可用的是本地 shp/kml/dwg/tif 等 GDAL 系文件直读、PROJ 坐标转换、NativeVector 文件 IO/SQL/属性写回——这些 API 保留签名但走桩（返回 false/null/空串/中文错误），不会崩溃。
-需要全量能力时须先用 build-scripts 交叉编译 GDAL/PROJ 静态库，再以 <code>-DGLOBECORE_LITE=OFF</code> 重新构建，包名不带 lite。</div>
+full 包文件名带 <code>-full</code>，需先准备 GDAL/PROJ/libkml 全量静态依赖并链接，开放上述全部能力；两种形态切换前须执行 <code>hvigorw clean</code>，避免复用上一形态的 native 产物。</div>
 <div class="note">3D Tiles(b3dm) 倾斜摄影已随 feature/3dtiles-b3dm 合入主线（实验能力，见 6.12）。 <!-- @Jin 2026-11-11 合并后更新 --></div>
 
 <h2 id="toc">目录</h2>
@@ -101,8 +101,10 @@ LITE 裁掉 GDAL/PROJ/libkml 依赖链：<b>在线 XYZ 瓦片（含 EPSG:4490）
 <h2 id="s2">2. 安装集成</h2>
 
 <h3>2.1 分发包内容</h3>
-<div class="note"><b>@Jin 命名约定：</b>分发包文件名必须带构建形态标记——lite 构建（GLOBECORE_LITE=ON）命名为
-<code>globecore-harmony-next-&lt;version&gt;-lite</code>（zip 同名）；全量构建命名不带 lite。本文档随 lite 包发布。</div>
+<div class="note"><b>@Jin 命名约定：</b>分发包文件名必须带构建形态标记——lite 构建（<code>-p buildMode=lite</code>）命名为
+<code>globecore-harmony-next-&lt;version&gt;-lite</code>，全量构建（<code>-p buildMode=full</code>）命名为
+<code>globecore-harmony-next-&lt;version&gt;-full</code>（zip 同名）。本文档同时适用于两种包；
+<span class="badge b-lite">LITE 受限</span> 标记仅在 <code>-lite</code> 包生效。</div>
 <pre><code>globecore-harmony-next-0.1.5.0-dev/
 ├── libs/arm64-v8a/libglobecore.so     # 引擎本体（release，NAPI 模块名 globecore）
 ├── libs/arm64-v8a/libc++_shared.so    # C++ 运行时
