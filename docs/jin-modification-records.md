@@ -559,3 +559,58 @@ NativeMapView({
   - 显隐开关、图层 index 分配（0/1/2 与 overlay 共享空间）正常；引擎 TAG（`globecore`）全程零 E/W，hilog 中其余报错均为系统框架噪声。
 - @Jin 封存专项（用户 2026-11-19 拍板，本期不解决）：3D 地形加载场景下面状要素（Polygon/MultiPolygon 大面）贴地遮挡问题仍存在，与 README ⑱ 既有遗留合并为后续独立专项；本期纯线通路（`603d531`）与小面显示不受影响。
 - @Jin 未覆盖项（逻辑与 addVectorLayer 共用、代码零差异，列入后续）：extent 重载真机、拾取高亮、setVectorMinLevel、断网/404/HTML/超 80MB 错误文案；T15 Android full 构建 OGR 多格式回归（本机缺预构建 jniLibs/libcurl.a，无法链接，Kotlin/JNI 已过编译检查）。
+
+## 十三、HarmonyOS lite/full 双构建模式落地（2026-12-02）
+
+> @Jin 目标：在不拆分两份 build-profile、不手工改 `GLOBECORE_LITE` 的前提下，用同一 HarmonyOS 工程稳定产出
+> `-lite` 与 `-full` 两种 HAR。改动均未提交，保留工作区既有 Renderer 等未提交修改。
+
+### 1. 改动文件与行为变化
+
+- `globecore-harmonyos/build-profile.json5`：根工程 `app.buildModeSet` 新增 `lite`、`full`，保留 `debug`、`release`。
+- `globecore-harmonyos/library/build-profile.json5`：
+  - 顶层 `buildOption.externalNativeOptions` 只保留公共的 `path`、引擎根/三方库根 arguments、`cppFlags`、`abiFilters`，不再写死 `GLOBECORE_LITE` 值。
+  - `buildOptionSet` 保留 `release`（含原 `arkOptions` 混淆配置）；新增 `lite`（原顶层 native 参数整体迁入，显式 `-DGLOBECORE_LITE=ON`）；新增 `full`（`copyFrom: "lite"`，仅把 arguments 改为 `-DGLOBECORE_LITE=OFF`）。
+  - 新增 `buildModeBinder`：`lite → target default / buildOption lite`，`full → default / full`。
+  - 实测 CMake 配置目录为 `library/.cxx/default/default/<buildMode>/arm64-v8a/`，`CMakeCache.txt` 中 lite 为 `GLOBECORE_LITE:BOOL=ON`、full 为 `OFF`，证明 binder 生效。
+- `globecore-harmonyos/library/hvigorfile.ts`：
+  - 新增 `resolveBuildMode()`，按 `hvigor.getParameter().getExtParam('buildMode')` / `getProperty` / extraConfig / `process.argv` 多级回退读取实际构建模式，缺省 lite。
+  - `createVersionedHar` 不再从 build-profile 全文匹配第一个 `-DGLOBECORE_LITE=`，改为按 buildMode 决定 `-lite/-full` 后缀。
+  - 产物目录仍为 `library/build/default/outputs/default`（该路径按 target 而非 buildMode 变化）；另加递归查找兜底，兼容未来目录结构变化。
+- `build-scripts/OHOS-FULL-DEPS.md`：同步记录 full HAR 已构建、双产物位置与本机/服务器依赖落位。
+- `README.md`、`docs/api/harmony-api-guide.html`：同步 lite/full 命令、命名规则、能力边界与依赖前提。
+
+### 2. 构建命令
+
+在 `E:\WorkBuddy\qt_ohos_map_sdk\vendor\GlobeCore\globecore-harmonyos` 下执行（PowerShell 需先设置 `DEVECO_SDK_HOME`）：
+
+```bat
+set DEVECO_SDK_HOME=C:\Program Files\Huawei\DevEco Studio\sdk
+"C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.bat" clean --no-daemon
+
+"C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.bat" --mode module -p module=globecore@default -p product=default -p buildMode=lite createVersionedHar --no-daemon
+"C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.bat" --mode module -p module=globecore@default -p product=default -p buildMode=full createVersionedHar --no-daemon
+```
+
+### 3. 构建与验证结果
+
+- lite：`BUILD SUCCESSFUL`，产物 `globecore-0.1.5-dev-lite.har`，5,377,278 字节；`llvm-readelf` 为 ELF64 / AArch64 / Shared object。
+- full：`BUILD SUCCESSFUL`，产物 `globecore-0.1.5-dev-full.har`，10,589,054 字节；`llvm-readelf` 为 ELF64 / AArch64 / Shared object。
+- lite（stripped HAR 内 `.so`，`llvm-nm` / `llvm-nm -D`）：`GDALOpen=0`、`GDALAllRegister=0`、`RegisterOGRLIBKML=0`、`OGRRegisterAll=0`、`proj_create=0`；未 strip 中间产物的 `.symtab` 含 `readLiteGeoJsonFile=1`。
+- full（stripped HAR 内 `.so`，`llvm-nm -D`）：`GDALOpen=16`、`GDALAllRegister=1`、`RegisterOGRLIBKML=1`、`OGRRegisterAll=1`；`llvm-strings` 中 `proj_create=91`，证明 PROJ 代码已静态链接。
+- HAR 内 `package/BuildProfile.ets` 已复核：lite 包为 `BUILD_MODE_NAME = 'lite'`，full 包为 `BUILD_MODE_NAME = 'full'`，ArkTS 侧同样收到形态信息。
+- 双产物已归档到 `E:\WorkBuddy\qt_ohos_map_sdk\build\ohos-har\`，同时保留在
+  `globecore-harmonyos/library/build/default/outputs/default/`。
+
+### 4. 形态切换注意事项（本次实测发现）
+
+hvigor 会为 lite/full 建立独立的 `.cxx` CMake 缓存，但最终 `libglobecore.so` 仍输出到同一个
+`build/default/intermediates/cmake/default/obj/arm64-v8a/`。连续切换形态且不清理时，Ninja 可能因旧产物时间戳较新而跳过重新链接，
+把上一形态的 so 打进新命名的 HAR。因此**切换 lite/full 前必须执行 `hvigorw clean`**；出包后必须用符号检查复核形态，不能只信文件名。
+
+### 5. 回退方式
+
+- 恢复 `globecore-harmonyos/build-profile.json5`：删除 `app.buildModeSet` 中的 `lite`/`full` 两项。
+- 恢复 `library/build-profile.json5`：删除 `buildOptionSet` 中 `lite`/`full` 与 `buildModeBinder`，把 `-DGLOBECORE_LITE=ON` 及 native 参数整体放回顶层 `buildOption.externalNativeOptions`。
+- 恢复 `library/hvigorfile.ts`：删除 `resolveBuildMode`/`findBuiltHar`，恢复从 build-profile 文本解析 `GLOBECORE_LITE` 的旧命名逻辑。
+- 依赖产物与服务器路径不受回退影响；全量依赖清单继续见 `build-scripts/OHOS-FULL-DEPS.md`。
