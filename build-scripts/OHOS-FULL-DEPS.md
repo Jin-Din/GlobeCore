@@ -1,7 +1,8 @@
 # HarmonyOS NEXT 全量依赖产物位置（2026-12-02）
 
 > @Jin 本文档记录 OHOS NEXT arm64-v8a 全量静态依赖的编译结果、校验证据与两端落位路径。
-> 生成的 `.a`、三方头文件与 `proj.db` 均属构建产物，不入版本库。
+> 生成的 `.a`、三方头文件与 `proj.db` 均属构建产物；原始解包目录继续不入版本库，
+> 2026-12-02 已压缩归档到 `third_party/ohos-full/arm64-v8a/2026-12-02/` 并提交 Git。
 
 ## 1. 结论
 
@@ -32,7 +33,20 @@ CMake 会按 `${GLOBECORE_THIRD_PARTY_DIR}/${OHOS_ARCH}` 查找，且兼容
 | `E:\WorkBuddy\qt_ohos_map_sdk\.workbuddy\tmp\ohos-full-arm64.tar.gz` | 上述 lib/include/share 的打包备份 | 30.5 MB |
 | `E:\WorkBuddy\qt_ohos_map_sdk\.workbuddy\tmp\repo-headers.tar.gz` | 工程头与 proj 数据的打包备份 | 2.4 MB |
 
-### 2.1 静态库清单
+### 2.1 Git 归档
+
+两个压缩包已复制到仓库归档目录并提交到
+`origin/chore/archive-ohos-full-deps`（提交 `fbce203`）：
+
+| 仓库路径 | 字节数 | SHA256 |
+|---|---:|---|
+| `third_party/ohos-full/arm64-v8a/2026-12-02/ohos-full-arm64.tar.gz` | 30,453,555 | `D1A2E6412B4B558CC9AC38D79D8B6F23F71F838A49FE56C31A1DE2B4CD51D22F` |
+| `third_party/ohos-full/arm64-v8a/2026-12-02/repo-headers.tar.gz` | 2,453,840 | `279357A79FBAC0440D44924BC78A0C45B2EE0AAB6274EE7E73FD6D6872375CAD` |
+
+恢复步骤与文件内容见 `third_party/ohos-full/README.md`。远端公共 fork 拒绝上传新的 Git LFS
+对象，因此采用普通 Git 二进制提交；原始解包的 `*.a`、三方头与 `proj` 数据仍由 `.gitignore` 排除。
+
+### 2.2 静态库清单
 
 | 库文件 | 字节数 | 来源 |
 |---|---:|---|
@@ -56,7 +70,7 @@ CMake 会按 `${GLOBECORE_THIRD_PARTY_DIR}/${OHOS_ARCH}` 查找，且兼容
 > 目录中另有旧的 `libmbedtls.a` / `libmbedx509.a` / `libmbedcrypto.a`，属上一版 LITE 产物；
 > 本次 `libcurl.a` 走 OpenSSL 后端（mbedtls 未定义符号为 0），这三个库不参与全量链接，保留无副作用。
 
-### 2.2 工程二次落位（源码编译直接包含）
+### 2.3 工程二次落位（源码编译直接包含）
 
 | 路径 | 内容 | 大小 |
 |---|---|---|
