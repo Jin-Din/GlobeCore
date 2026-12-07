@@ -30,7 +30,8 @@ public:
     VectorLoader(std::string path, VectorStyle style,
                  bool hasExtent = false, double minLon = 0.0, double minLat = 0.0,
                  double maxLon = 0.0, double maxLat = 0.0, int maxFeatures = 0,
-                 std::string vectorCacheDir = std::string());
+                 std::string vectorCacheDir = std::string(),
+                 std::string layerName = std::string());
 
     // @Jin addGeoJSONLayer 专用构造：显式 SourceKind（File/Url/Data）+ 来源值；Data 时 inlineData 携带
     // GeoJSON 字符串（source 仅作日志/缓存键输入），Url/File 时 inlineData 留空。其余参数语义同旧构造。
@@ -91,6 +92,8 @@ private:
     std::string effectivePath_;
     std::string sourceLogName_;
     std::string vectorCacheDir_;
+    // @Jin 多图层数据源只读指定子图层（空串=全部图层，保持旧行为）。
+    std::string layerName_;
     VectorStyle style_;
     bool memMode_ = false;   // true=内存数据源（动态叠加，无文件/后台线程）；false=文件模式
 

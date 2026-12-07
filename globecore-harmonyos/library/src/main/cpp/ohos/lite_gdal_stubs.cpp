@@ -97,7 +97,15 @@ VectorReadResult readVectorFile(const std::string &path, const std::string &labe
                                 bool hasExtent,
                                 double minLon, double minLat, double maxLon, double maxLat,
                                 int maxFeatures,
-                                const std::unordered_map<long long, std::string> *labelFieldOverrides) {
+                                const std::unordered_map<long long, std::string> *labelFieldOverrides,
+                                const std::string &layerFilter) {
+    // @Jin 多图层子层过滤依赖 OGR 枚举，LITE 仅支持单层 GeoJSON；显式返回中文错误，避免静默空层。
+    if (!layerFilter.empty()) {
+        VectorReadResult r;
+        r.ok = false;
+        r.error = "当前为 LITE 构建（未链接 GDAL/OGR），不支持多图层子图层过滤";
+        return r;
+    }
     // @Jin 远程 URL 已由共享 VectorLoader 下载为 .geojson 私有缓存；LITE 在这里直接解析缓存，不链接 OGR。
     if (hasGeoJsonExtension(path)) {
         return readLiteGeoJsonFile(path, labelField, hasExtent, minLon, minLat, maxLon, maxLat,
@@ -188,6 +196,92 @@ bool updateFeatureAttributes(const std::string &path, long long featureId,
 std::string getFeatureAttributes(const std::string &path, long long featureId) {
     (void)path; (void)featureId;
     return "";
+}
+
+// ── @Jin gpkg_io.cpp：通用 GeoPackage/OGR CRUD ──
+
+std::string gpkgCreate(const std::string &path, bool overwrite) {
+    (void)path; (void)overwrite;
+    return "{\"ok\":false,\"error\":\"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage 读写\"}";
+}
+
+std::string gpkgListLayers(const std::string &path) {
+    (void)path;
+    return "";
+}
+
+std::string gpkgGetLayerStyle(const std::string &path, const std::string &layer) {
+    (void)path; (void)layer;
+    return "{\"ok\":false,\"found\":false,\"error\":\"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage 样式读取\"}";
+}
+
+std::string gpkgCreateLayer(const std::string &path, const std::string &layer,
+                            const std::string &geomType, int epsg,
+                            const std::string &fieldsJson) {
+    (void)path; (void)layer; (void)geomType; (void)epsg; (void)fieldsJson;
+    return "{\"ok\":false,\"error\":\"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage 读写\"}";
+}
+
+std::string gpkgDeleteLayer(const std::string &path, const std::string &layer) {
+    (void)path; (void)layer;
+    return "{\"ok\":false,\"error\":\"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage 读写\"}";
+}
+
+std::string gpkgCreateField(const std::string &path, const std::string &layer,
+                            const std::string &name, const std::string &type, int width) {
+    (void)path; (void)layer; (void)name; (void)type; (void)width;
+    return "{\"ok\":false,\"error\":\"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage 读写\"}";
+}
+
+std::string gpkgDeleteField(const std::string &path, const std::string &layer,
+                            const std::string &name) {
+    (void)path; (void)layer; (void)name;
+    return "{\"ok\":false,\"error\":\"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage 读写\"}";
+}
+
+std::string gpkgInsertFeature(const std::string &path, const std::string &layer,
+                              const std::string &featureJson) {
+    (void)path; (void)layer; (void)featureJson;
+    return "{\"ok\":false,\"error\":\"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage 读写\"}";
+}
+
+std::string gpkgInsertFeatures(const std::string &path, const std::string &layer,
+                               const std::string &featureCollectionJson) {
+    (void)path; (void)layer; (void)featureCollectionJson;
+    return "{\"ok\":false,\"error\":\"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage 读写\"}";
+}
+
+std::string gpkgUpdateFeature(const std::string &path, const std::string &layer,
+                              long long fid, const std::string &featureJson) {
+    (void)path; (void)layer; (void)fid; (void)featureJson;
+    return "{\"ok\":false,\"error\":\"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage 读写\"}";
+}
+
+std::string gpkgDeleteFeature(const std::string &path, const std::string &layer,
+                              long long fid) {
+    (void)path; (void)layer; (void)fid;
+    return "{\"ok\":false,\"error\":\"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage 读写\"}";
+}
+
+std::string gpkgReadFeatures(const std::string &path, const std::string &layer,
+                             double minLon, double minLat, double maxLon, double maxLat,
+                             int limit, int offset) {
+    (void)path; (void)layer; (void)minLon; (void)minLat; (void)maxLon; (void)maxLat;
+    (void)limit; (void)offset;
+    return "";
+}
+
+std::string gpkgGetFeature(const std::string &path, const std::string &layer,
+                           long long fid) {
+    (void)path; (void)layer; (void)fid;
+    return "";
+}
+
+// @Jin Keep the facade callable in lite builds with a machine-readable capability error.
+std::string gpkgFacadeCall(const std::string &operation, const std::string &argsJson) {
+    (void)operation; (void)argsJson;
+    return "{\"ok\":false,\"error\":{\"code\":\"LITE_UNSUPPORTED\","
+           "\"message\":\"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage CRUD\"}}";
 }
 
 } // namespace gcbridge

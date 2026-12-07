@@ -648,7 +648,8 @@ static void expandBBox(const std::vector<double> &flat, bool &has, double &minX,
 VectorReadResult readVectorFile(const std::string &path, const std::string &labelField,
                                 bool hasExtent, double minLon, double minLat,
                                 double maxLon, double maxLat, int maxFeatures,
-                                const std::unordered_map<long long, std::string> *labelFieldOverrides) {
+                                const std::unordered_map<long long, std::string> *labelFieldOverrides,
+                                const std::string &layerFilter) {
     VectorReadResult result;
     ensureGdalRegistered();
 
@@ -704,6 +705,29 @@ VectorReadResult readVectorFile(const std::string &path, const std::string &labe
         return result;
     }
 
+    // @Jin 多图层 GPKG 按子层拆分加载：layerFilter 非空时只处理同名图层，
+    // @Jin 其余图层的容量预估/遍历全部跳过；找不到时直接回传可展示错误，避免静默空层。
+    int firstLayer = 0;
+    int endLayer = ds->GetLayerCount();
+    if (!layerFilter.empty()) {
+        int matched = -1;
+        for (int li = 0; li < endLayer; ++li) {
+            OGRLayer *candidate = ds->GetLayer(li);
+            if (candidate != nullptr && layerFilter == candidate->GetName()) {
+                matched = li;
+                break;
+            }
+        }
+        if (matched < 0) {
+            GDALClose(ds);
+            result.error = "子图层不存在: " + layerFilter;
+            LOGW("readVectorFile 子图层不存在: layer=%s path=%s", layerFilter.c_str(), path.c_str());
+            return result;
+        }
+        firstLayer = matched;
+        endLayer = matched + 1;
+    }
+
     int count = 0;
     bool truncated = false;
     // 顶点预算：仅屏幕过滤加载时启用（概览密集数据防单次 build 顶点爆炸）；direct 全量层不设限（=0）。
@@ -721,14 +745,14 @@ VectorReadResult readVectorFile(const std::string &path, const std::string &labe
     // push_back 反复 realloc 搬迁；屏幕过滤模式命中量取决于视口，不据此预留（避免大文件高估）。
     if (!hasExtent) {
         long long est = 0;
-        for (int li = 0; li < layerCount; li++) {
+        for (int li = firstLayer; li < endLayer; li++) {
             const long long c = ds->GetLayer(li)->GetFeatureCount(false);
             if (c > 0) est += c;
         }
         if (est > 0)
             result.features.reserve(static_cast<size_t>(std::min<long long>(est, cap)));
     }
-    for (int li = 0; li < layerCount && !truncated; li++) {
+    for (int li = firstLayer; li < endLayer && !truncated; li++) {
         emitLayerFeatures(result.features, ds->GetLayer(li), path.c_str(), count, truncated, labelField,
                           hasExtent, minLon, minLat, maxLon, maxLat, cap, vertexTotal, vertexCap, doProbe,
                           kmlStylesPtr, labelFieldOverrides);

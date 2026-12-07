@@ -447,7 +447,9 @@ class NativeMapView @JvmOverloads constructor(
         iconW: Int = 0,
         iconH: Int = 0,
         extent: VectorExtent? = null,
-        maxFeatures: Int = 0
+        maxFeatures: Int = 0,
+        // @Jin 多图层 GeoPackage 可指定子图层；缺省空串与旧调用保持兼容。
+        layerName: String = ""
     ): Int {
         val h = nativeHandle
         // @Jin P0 在线 GeoJSON 统一落应用私有目录；同 URL 二次加载和 extent 重载只读缓存，不重复联网。
@@ -462,7 +464,7 @@ class NativeMapView @JvmOverloads constructor(
             extent != null,
             extent?.minLon ?: 0.0, extent?.minLat ?: 0.0,
             extent?.maxLon ?: 0.0, extent?.maxLat ?: 0.0, maxFeatures,
-            vectorCacheDir
+            vectorCacheDir, layerName
         ) else -1
         requestRender()
         return index

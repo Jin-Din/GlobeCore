@@ -380,11 +380,12 @@ int GlobeEngine::addVectorLayer(const std::string &path, const VectorStyle &styl
                                 std::vector<uint8_t> iconRgba, int iconW, int iconH,
                                 bool hasExtent, double minLon, double minLat,
                                 double maxLon, double maxLat, int maxFeatures,
-                                const std::string &vectorCacheDir) {
+                                const std::string &vectorCacheDir,
+                                const std::string &layerName) {
     // 矢量层与瓦片层同口径：以 unique_ptr 持有保证地址稳定，加入后不删除只经可见性开关显隐。
     // @Jin 同一入口同时支持本地路径和实验性 http/https GeoJSON URL；远程源会先落应用私有缓存。
     auto layer = std::make_unique<VectorLayer>(path, style, hasExtent, minLon, minLat, maxLon, maxLat,
-                                               maxFeatures, vectorCacheDir);
+                                               maxFeatures, vectorCacheDir, layerName);
     // @Jin 只有实验性在线 GeoJSON 源先接入 DEM 贴地烘焙；本地 shp/kml/GeoJSON 保持旧路径，降低本轮回归面。
     layer->remoteVectorSource = VectorSourceResolver::isHttpUrl(path);
     // @Jin 弃用提醒（保留一个版本周期）：URL 数据源请改用 addGeoJSONLayer，旧入口后续版本将拒绝 http(s) 入参。
@@ -405,10 +406,10 @@ int GlobeEngine::addVectorLayer(const std::string &path, const VectorStyle &styl
         vectorLayers_.push_back(std::move(layer));
         index = static_cast<int>(vectorLayers_.size()) - 1;
     }
-    LOGI("GlobeEngine addVectorLayer index=%d hasExtent=%d extent=[%.6f,%.6f,%.6f,%.6f] source=%s remote=%d",
+    LOGI("GlobeEngine addVectorLayer index=%d hasExtent=%d extent=[%.6f,%.6f,%.6f,%.6f] source=%s remote=%d layer=%s",
          index, hasExtent ? 1 : 0, minLon, minLat, maxLon, maxLat,
          VectorSourceResolver::redactUrlForLog(path).c_str(),
-         VectorSourceResolver::isHttpUrl(path) ? 1 : 0);
+         VectorSourceResolver::isHttpUrl(path) ? 1 : 0, layerName.c_str());
     // 新层异步加载中，主动请求一帧启动绘制（加载就绪后 drawVectorLayers 会持续请求重绘直到上传）。
     if (renderCallback_) renderCallback_();
     return index;

@@ -497,7 +497,7 @@ Java_com_zys_globecore_NativeLib_nativeAddVectorLayer(JNIEnv *env, jobject /*thi
                                                          jintArray iconArgb, jint iconW, jint iconH,
                                                          jboolean hasExtent, jdouble minLon, jdouble minLat,
                                                          jdouble maxLon, jdouble maxLat, jint maxFeatures,
-                                                         jstring vectorCacheDir) {
+                                                         jstring vectorCacheDir, jstring layerName) {
     if (handle == 0 || path == nullptr) return -1;
     const char *pathUtf = env->GetStringUTFChars(path, nullptr);
     if (pathUtf == nullptr) return -1;
@@ -556,10 +556,15 @@ Java_com_zys_globecore_NativeLib_nativeAddVectorLayer(JNIEnv *env, jobject /*thi
     // @Jin 在线 GeoJSON 需要宿主私有目录；不传目录时 native 自动拒绝远程源但保持本地文件能力。
     const char *vectorCacheUtf = vectorCacheDir != nullptr ? env->GetStringUTFChars(vectorCacheDir, nullptr) : nullptr;
     const std::string vectorCacheDirUtf = vectorCacheUtf != nullptr ? std::string(vectorCacheUtf) : std::string();
+    // @Jin 多图层 GeoPackage 透传子图层名；缺省空串沿用整文件读取行为。
+    const char *layerUtf = layerName != nullptr ? env->GetStringUTFChars(layerName, nullptr) : nullptr;
+    const std::string layerNameUtf = layerUtf != nullptr ? std::string(layerUtf) : std::string();
     const jint index = toGlobeEngine(handle)->addVectorLayer(std::string(pathUtf), style,
                                                              std::move(iconRgba), iconW, iconH,
                                                              hasExtent == JNI_TRUE, minLon, minLat,
-                                                             maxLon, maxLat, maxFeatures, vectorCacheDirUtf);
+                                                             maxLon, maxLat, maxFeatures, vectorCacheDirUtf,
+                                                             layerNameUtf);
+    if (layerUtf != nullptr) env->ReleaseStringUTFChars(layerName, layerUtf);
     if (vectorCacheUtf != nullptr) env->ReleaseStringUTFChars(vectorCacheDir, vectorCacheUtf);
     env->ReleaseStringUTFChars(path, pathUtf);
     return index;

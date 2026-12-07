@@ -64,7 +64,9 @@ interface GlobeCore {
     hasExtent: boolean, minLon: number, minLat: number, maxLon: number, maxLat: number,
     maxFeatures: number,
     /** @Jin 应用私有缓存目录；实验性 http/https GeoJSON URL 下载到其 url/ 子目录。 */
-    vectorCacheDir: string): number;
+    vectorCacheDir: string,
+    /** @Jin 多图层数据源只读指定子图层（空串=全部图层）。 */
+    layerName: string): number;
   /**
    * @Jin 专用 GeoJSON 图层入口（实验性）。url 为本地文件绝对路径或 http(s) GeoJSON 地址，
    * data 为 GeoJSON 结构字符串；二者互斥（必须且只能传一个非空串，同空/同非空返回 -1）。
@@ -201,6 +203,13 @@ interface GlobeCore {
   nativeCountVectorFeatures(path: string): number;
   nativeUpdateFeatureAttributes(path: string, featureId: number, keys: string[], values: string[]): boolean;
   nativeGetFeatureAttributes(path: string, featureId: number): string | null;
+
+  // @Jin Demo-only diagnostic self-test; do not use as the production CRUD API.
+  // @Jin 通用 GPKG P2：图层清单（含 EPSG/要素数/字段/是否有 QGIS 默认样式）与逐层默认样式。
+  nativeGpkgListLayers(path: string): string;
+  nativeGpkgLayerStyle(path: string, layer: string): string;
+  // @Jin Shared NativeGpkg facade dispatcher; result JSON uses ok/data or ok/error.
+  nativeGpkgCall(operation: string, argsJson: string): string;
 }
 
 const globeCore: GlobeCore;

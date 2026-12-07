@@ -432,7 +432,7 @@ CesiumTerrainProvider 的 fetchTileWithFallback 与负缓存代码块。</p></di
 <b>本地 .geojson/.json 文件与在线 GeoJSON URL 均可用</b>（在线 URL 先下载落缓存再解析，见本节示例）；
 shp/kml/kmz/dwg/dxf 等 OGR 格式在 lite 包返回错误「仅支持 GeoJSON 矢量文件」，需全量包。</div>
 <div class="api"><h4>addVectorLayer <span class="badge b-base">原生</span> <span class="badge b-jin">@Jin 在线 URL</span> <span class="badge b-jin">@Jin 地形贴地</span></h4>
-<div class="sig">addVectorLayer(path: string, style: VectorStyle, iconArgb?: number[], iconW?: number, iconH?: number,<br>&nbsp;&nbsp;extent?: VectorExtent, maxFeatures?: number): number  // 返回图层 index</div>
+<div class="sig">addVectorLayer(path: string, style: VectorStyle, iconArgb?: number[], iconW?: number, iconH?: number,<br>&nbsp;&nbsp;extent?: VectorExtent, maxFeatures?: number, layerName?: string): number  // 返回图层 index</div>
 <table>
 <tr><th>参数</th><th>说明</th></tr>
 <tr><td class="param">path</td><td>本地 GeoJSON 文件路径；<b>@Jin 实验扩展</b>：也支持公开 http/https GeoJSON URL，native 后台下载并原子落盘到应用私有 <code>globecore/vector-cache/url/&lt;hash&gt;.geojson</code>，同 URL 二次打开命中缓存不重复下载（80MB 上限、HTML/空响应校验）</td></tr>
@@ -440,6 +440,7 @@ shp/kml/kmz/dwg/dxf 等 OGR 格式在 lite 包返回错误「仅支持 GeoJSON �
 <tr><td class="param">iconArgb/iconW/iconH</td><td>自定义图标（ARGB 像素数组+宽高），不传用默认点样式</td></tr>
 <tr><td class="param">extent</td><td>初始空间过滤范围；undefined=全量</td></tr>
 <tr><td class="param">maxFeatures</td><td>单次要素预算，0=不限</td></tr>
+<tr><td class="param">layerName</td><td>@Jin 多图层数据源只读指定子图层；空串/省略=遍历全部图层（旧行为）。配合 <code>NativeGpkg.listLayers</code> 可把 GPKG 拆成多个独立图层，分别样式/标注/显隐/拾取。</td></tr>
 </table>
 <p>@Jin 3D 地形开启时矢量经 drape 管线贴地；高等级视角本地线层遮挡问题已修复。</p>
 <pre><code>// 本地文件
@@ -451,7 +452,10 @@ const onlineIdx = map.addVectorLayer(
   'http://210.74.129.84:8520/app-pub/web-data/geojson/district/province.json',
   new VectorStyle(0x00000000, 0xFFFFFFFF, 2.0),  // 透明填充+白描边
   undefined, 0, 0, undefined, 0,
-);</code></pre></div>
+);
+
+// @Jin 多图层 GPKG 按子层加载（layerName 取 NativeGpkg.listLayers 的 name）
+const countyIdx = map.addVectorLayer(gpkgPath, countyStyle, undefined, 0, 0, undefined, 4000, 'county');</code></pre></div>
 
 <div class="api"><h4>addGeoJSONLayer <span class="badge b-jin">@Jin 实验性</span> <span class="badge b-lite">LITE 可用</span></h4>
 <div class="sig">addGeoJSONLayer(url: string, data: string, style: VectorStyle, iconArgb?: number[], iconW?: number, iconH?: number,<br>&nbsp;&nbsp;extent?: VectorExtent, maxFeatures?: number): number  // 返回图层 index，失败 -1</div>
@@ -579,6 +583,45 @@ if (xy) console.info('mercator:', xy[0], xy[1]);</code></pre>
 属性写回就地修改源文件，只读驱动返回 false。Harmony LITE 仅支持 GeoJSON 类数据源。</p>
 <pre><code>const json = NativeVector.queryVectorFeatures(filePath, "SELECT * FROM layer WHERE name='陕西'");
 const ok = NativeVector.updateFeatureAttributes(filePath, 3, ['note'], ['已核查']);</code></pre>
+
+<h3>9.1 NativeGpkg 通用 GeoPackage CRUD <span class="badge b-jin">@Jin 新增</span> <span class="badge b-exp">实验</span></h3>
+<div class="lite-box"><b>@Jin 能力边界：</b>full（<code>GLOBECORE_LITE=OFF</code>）提供真实 GDAL/OGR GeoPackage 读写；lite 的所有门面方法返回结构化 <code>LITE_UNSUPPORTED</code> 错误。所有方法返回 JSON 字符串，成功结构为 <code>{ok:true,data:...}</code>，失败为 <code>{ok:false,error:{code,message}}</code>。输入/输出 GeoJSON 使用 RFC 7946 WGS84 坐标，写入其他图层 SRS 时由核心转换。</div>
+<div class="sig">static create(path, overwrite = false): string<br>static deleteDatabase(path): string<br>static listLayers(path): string<br>static layerStyle(path, layer): string<br>static createLayer(path, layer, geomType, epsg = 4326, fieldsJson = '[]'): string<br>static deleteLayer(path, layer): string<br>static createField(path, layer, name, type, width = 0): string<br>static deleteField(path, layer, name): string<br>static insertFeature(path, layer, featureJson): string<br>static insertFeatures(path, layer, featureCollectionJson): string<br>static updateFeature(path, layer, fid, featureJson): string<br>static deleteFeature(path, layer, fid): string<br>static readFeatures(path, layer, bbox = null, limit = 0, offset = 0): string<br>static getFeature(path, layer, fid): string</div>
+<p><code>listLayers</code> 的数组位于 <code>data</code>，含几何类型、EPSG、字段与默认样式标记；<code>layerStyle</code> 解析 QGIS SLD 单符号子集，分类/分级渲染与 QML 暂不支持。批量插入是原子事务；Feature 顶层 <code>id</code> 为 FID（旧 <code>properties.__fid</code> 兼容）；未命中 FID 返回 <code>ok:true,data:null</code>。删除不存在的数据库幂等成功。</p>
+<p>在指定路径创建/覆盖 GeoPackage，串行执行建库、建层、批量插、范围读、按 FID 读写、改几何、删要素、
+字段增删与纯属性图层增删，返回 JSON 报告（<code>ok/path/sizeBytes/checks/stages/readFinal</code>）。
+路径一般传应用沙箱 <code>context.filesDir</code> 下的文件，宿主无需申请额外存储权限。</p>
+<p><b>listLayers</b> 返回 JSON 数组，元素含
+<code>name/geomType/geomKind/epsg/featureCount/hasDefaultStyle/styleName/fields</code>；
+<code>geomKind</code> 固定为 <code>point|line|polygon|none</code>（纯属性表为 none，如 <code>layer_styles</code>），
+避免宿主解析 OGR 的 <code>Multi Line String</code> 等带空格类型名。</p>
+<p><b>layerStyle</b> 读取 GPKG 标准 <code>layer_styles</code> 表中的 QGIS 默认样式，
+解析 SLD <b>Single symbol</b> 子集并返回
+<code>fill/fillOpacity/stroke/strokeWidth/strokeOpacity/pointSize/labelField/labelSize/labelColor</code>。
+仅 QML 没有 SLD、或样式表不存在时 <code>found=false</code>；分类/分级等复杂渲染暂不解析。</p>
+<pre><code>import { NativeGpkg } from '@zys/globecore';
+
+const gpkgPath = `${context.filesDir}/gpkg_selftest.gpkg`;
+// @Jin 多图层 GPKG：枚举 → 读默认样式 → 逐层独立加载
+const layerReply = JSON.parse(NativeGpkg.listLayers(gpkgPath));
+const layers = layerReply.data as GpkgLayerInfo[];
+for (const layer of layers) {
+  if (layer.geomKind === 'none') continue;             // 纯属性表不渲染
+  const st = JSON.parse(NativeGpkg.layerStyle(gpkgPath, layer.name)).data;
+  // 示例映射：实际项目按 st.fill + st.fillOpacity 转 ARGB
+  const style = new VectorStyle(
+    st.fill ? 0x33E77148 : 0x00000000, st.stroke ? 0xFF232323 : 0x00000000, st.strokeWidth || 1.0,
+    st.stroke ? 0xFF1F78B4 : 0x00000000, st.strokeWidth || 2.0,
+    st.fill ? 0xFFFF9E17 : 0x00000000, (st.pointSize || 9) / 2,
+    st.labelField || '', 0xFF323232, 1.0, true);
+  const idx = map.addVectorLayer(gpkgPath, style, undefined, 0, 0, undefined, 4000, layer.name);
+  map.setVectorLayerVisible(idx, layer.name !== 'city'); // 子层独立显隐
+}
+
+// 真机触发（Demo 内置调试钩子）：
+// hdc shell 'aa start -a EntryAbility -b com.example.globecoredemo --ps debugAutoTest gpkg-self-test'
+// hdc shell 'aa start -a EntryAbility -b com.example.globecoredemo --ps debugAutoTest gpkg-sublayers'
+// hdc shell 'hilog -x' | Select-String 'GPKG_SELFTEST|GPKG_SUBLAYERS'</code></pre>
 
 <h2 id="s10">10. NativeLayerInfo 图层元信息 <span class="badge b-base">原生</span> <span class="badge b-lite">LITE 受限</span></h2>
 <div class="lite-box"><b>@Jin LITE 状态：</b>lite 包为桩：<code>getLayerExtent/getLayerSrs</code> 返回 null，

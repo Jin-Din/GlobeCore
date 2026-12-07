@@ -114,6 +114,7 @@ struct VectorReadResult {
  * [labelField] 非空时逐要素读该属性字段值（trim 后）写入 VectorFeatureData.label；为空则不读标注。
  * [hasExtent] 为 true 时按屏幕四至 [minLon,minLat,maxLon,maxLat] 空间过滤（shp 无 .qix 时自动创建），
  * 否则整文件全量读取；[maxFeatures] 为单次加载要素预算（≤0 取硬上限 10000，命中超出则截断防 OOM）。
+ * [layerFilter] 非空时只读取同名子图层（多图层 GPKG 按子层拆分加载用）；空串维持遍历全部子图层。
  * 本函数为纯 CPU 计算（含磁盘 IO 与投影变换），应在后台线程调用，勿在 GL 线程执行。
  */
 VectorReadResult readVectorFile(const std::string &path, const std::string &labelField = std::string(),
@@ -121,7 +122,8 @@ VectorReadResult readVectorFile(const std::string &path, const std::string &labe
                                 double minLon = 0.0, double minLat = 0.0,
                                 double maxLon = 0.0, double maxLat = 0.0,
                                 int maxFeatures = 0,
-                                const std::unordered_map<long long, std::string> *labelFieldOverrides = nullptr);
+                                const std::unordered_map<long long, std::string> *labelFieldOverrides = nullptr,
+                                const std::string &layerFilter = std::string());
 
 } // namespace globecore
 

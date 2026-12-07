@@ -98,14 +98,20 @@ else
   NDK_VERSION=r23b
   NDK_DIR_NAME=android-ndk-$NDK_VERSION
   NDK_LINUX_URL=https://dl.google.com/android/repository/android-ndk-$NDK_VERSION-linux.zip
+  # @Jin Windows Git Bash/MSYS 直接复用 Android SDK 内已安装的 NDK，避免只能在 WSL/Linux 构建。
+  NDK_HOST_TAG=linux-x86_64
+  case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) NDK_HOST_TAG=windows-x86_64 ;;
+  esac
   # NDK 下载/解压的专用目录（依赖 MAIN_DIR）；zip 与解压出的 NDK 都落在此，避免污染当前/脚本目录
   NDK_INSTALL_DIR=${NDK_INSTALL_DIR:-$MAIN_DIR/ndk}
 
   # 校验候选目录是否为可用的 Linux 版 NDK（不仅看 bin 目录存在，更要 clang 真能执行——
   # 在 Windows 挂载盘 9p 上解压会丢符号链接，bin/clang 无法解析，必须拦下）
   ndk_valid() {
-    [ -n "$1" ] && [ -d "$1/toolchains/llvm/prebuilt/linux-x86_64/bin" ] \
-      && "$1/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version >/dev/null 2>&1
+    # @Jin 按当前主机选择 prebuilt 工具链，Linux 行为保持不变。
+    [ -n "$1" ] && [ -d "$1/toolchains/llvm/prebuilt/$NDK_HOST_TAG/bin" ] \
+      && "$1/toolchains/llvm/prebuilt/$NDK_HOST_TAG/bin/clang" --version >/dev/null 2>&1
   }
 
   # 解析顺序：1) 外部显式 NDK_ROOT；2) 本地常见位置探测（含 ndk/ 目录）；3) 都没有 → 下载 Linux 版
@@ -159,8 +165,10 @@ else
   fi
 
   export NDK_ROOT="$RESOLVED_NDK"
-  export TOOLCHAIN=$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64
+  export TOOLCHAIN=$NDK_ROOT/toolchains/llvm/prebuilt/$NDK_HOST_TAG
   echo "NDK_ROOT=$NDK_ROOT"
+  # @Jin 输出主机工具链目录，便于区分 Linux 与 Windows 构建日志。
+  echo "NDK_TOOLCHAIN=$TOOLCHAIN"
 
   # 冒烟测试：clang 必须真能执行，否则多为把 NDK 解压到了 Windows 挂载盘（9p/drvfs，符号链接丢失）
   if ! "$TOOLCHAIN/bin/clang" --version >/dev/null 2>&1; then

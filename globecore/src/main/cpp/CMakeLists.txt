@@ -142,7 +142,14 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         bridge/layer_info.cpp
         bridge/vector_io.cpp
         # GeoPackage 工程数据读写（0.4.0.0：工程模块空间数据存储/导出）
-        bridge/geopackage_io.cpp)
+        bridge/geopackage_io.cpp
+        # @Jin 通用 GeoPackage/OGR CRUD 核心（提案 P1，仅 full 构建链接 GDAL）
+        bridge/gpkg_io.cpp)
+
+# @Jin Android GeoPackage 元信息 JNI 入口；Harmony 由 NAPI 调同一 bridge/gpkg_io.cpp。
+if (ANDROID)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE jni/GpkgJni.cpp)
+endif()
 
 find_library(log-lib log)
 

@@ -810,8 +810,8 @@ napi_value NativeGetRasterImageError(napi_env env, napi_callback_info info) {
 // ── 矢量图层 ──
 
 napi_value NativeAddVectorLayer(napi_env env, napi_callback_info info) {
-    napi_value args[27];
-    gcohos::NapiGetArgs(env, info, 27, args);
+    napi_value args[28];
+    gcohos::NapiGetArgs(env, info, 28, args);
     int64_t handle = 0;
     if (!gcohos::NapiGetInt64(env, args[0], handle) || handle == 0) return gcohos::NapiMakeInt32(env, -1);
     const std::string path = gcohos::NapiGetString(env, args[1]);
@@ -853,6 +853,9 @@ napi_value NativeAddVectorLayer(napi_env env, napi_callback_info info) {
     if (args[25] != nullptr) gcohos::NapiGetInt32(env, args[25], maxFeatures);
     // @Jin HarmonyOS NEXT 宿主传入应用私有目录；http/https GeoJSON 由共享 C++ 下载器落盘到这里。
     const std::string vectorCacheDir = gcohos::NapiGetString(env, args[26]);
+    // @Jin 第 28 个参数：多图层数据源只读指定子图层（空串=全部图层，保持旧行为）。
+    const std::string layerName =
+            args[27] != nullptr ? gcohos::NapiGetString(env, args[27]) : std::string();
 
     globecore::VectorStyle style;
     unpackArgb(fillColor, style.fillR, style.fillG, style.fillB, style.fillA);
@@ -877,7 +880,7 @@ napi_value NativeAddVectorLayer(napi_env env, napi_callback_info info) {
     std::vector<uint8_t> iconRgba = iconArgbToRgba(iconArgb, iconW, iconH);
     const int index = toGlobeEngine(handle)->addVectorLayer(
             path, style, std::move(iconRgba), iconW, iconH,
-            hasExtent, minLon, minLat, maxLon, maxLat, maxFeatures, vectorCacheDir);
+            hasExtent, minLon, minLat, maxLon, maxLat, maxFeatures, vectorCacheDir, layerName);
     return gcohos::NapiMakeInt32(env, index);
 }
 

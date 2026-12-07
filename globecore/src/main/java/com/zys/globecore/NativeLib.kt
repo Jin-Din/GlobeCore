@@ -158,7 +158,9 @@ internal object NativeLib {
         iconArgb: IntArray?, iconW: Int, iconH: Int,
         hasExtent: Boolean, minLon: Double, minLat: Double, maxLon: Double, maxLat: Double, maxFeatures: Int,
         // @Jin 在线 GeoJSON 实验能力使用宿主私有缓存目录；空串表示仅支持本地文件旧行为。
-        vectorCacheDir: String
+        vectorCacheDir: String,
+        // @Jin 多图层 GPKG 指定子图层；空串保持历史全文件读取行为。
+        layerName: String
     ): Int
 
     /**
