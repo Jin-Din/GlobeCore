@@ -614,3 +614,302 @@ hvigor 会为 lite/full 建立独立的 `.cxx` CMake 缓存，但最终 `libglob
 - 恢复 `library/build-profile.json5`：删除 `buildOptionSet` 中 `lite`/`full` 与 `buildModeBinder`，把 `-DGLOBECORE_LITE=ON` 及 native 参数整体放回顶层 `buildOption.externalNativeOptions`。
 - 恢复 `library/hvigorfile.ts`：删除 `resolveBuildMode`/`findBuiltHar`，恢复从 build-profile 文本解析 `GLOBECORE_LITE` 的旧命名逻辑。
 - 依赖产物与服务器路径不受回退影响；全量依赖清单继续见 `build-scripts/OHOS-FULL-DEPS.md`。
+
+## 十四、通用 GeoPackage/OGR CRUD 核心 P1（feature/generic-geopackage-api，2026-12-02）
+
+> @Jin 本阶段只落地提案 P1：平台无关的 C++ 通用核心与 full/lite 构建接线，不改旧七表
+> `geopackage_io.cpp`，不暴露 JNI/NAPI，也不新增 ArkTS/Kotlin 公开门面。改动保留在工作区，未提交。
+
+### 1. 新增与改动文件
+
+- 新增 `globecore/src/main/cpp/bridge/gpkg_io.cpp`：
+  - 数据集/图层/字段：`gpkgCreate`、`gpkgListLayers`、`gpkgCreateLayer`、`gpkgDeleteLayer`、`gpkgCreateField`、`gpkgDeleteField`；
+  - 要素：`gpkgInsertFeature`、`gpkgInsertFeatures`、`gpkgUpdateFeature`、`gpkgDeleteFeature`、`gpkgReadFeatures`、`gpkgGetFeature`；
+  - 统一以 `path/layer/FID/GeoJSON` 为输入，不认识 tracks/photos 等业务表名；
+  - `properties.__fid` 映射 `SetFID`；批量插入内部 `StartTransaction/Commit/Rollback`；
+  - 写操作按路径 `std::mutex` 串行化；二进制字段用 base64；读要素默认重投影到 WGS84。
+- `globecore/src/main/cpp/bridge/bridge_api.h`：在 `gcbridge` 命名空间追加上述声明与中文契约注释。
+- `globecore/src/main/cpp/CMakeLists.txt`、`globecore-harmonyos/library/src/main/cpp/CMakeLists.txt`（full 源清单）、
+  `globecore-desktop/CMakeLists.txt`：CMake 接线加入 `bridge/gpkg_io.cpp`（Harmony full/lite 已实际构建，Android/桌面待依赖环境编译）。
+- `globecore-harmonyos/library/src/main/cpp/ohos/lite_gdal_stubs.cpp`：为全部新接口补同名桩；写接口返回
+  `{"ok":false,"error":"当前为 LITE 构建（未链接 GDAL），不支持 GeoPackage 读写"}`，读接口返回空串。
+- 驱动检查顺序收口：`gpkgCreate(overwrite=true)` 先确认 `GPKG` 驱动已注册，再删除旧文件，避免环境缺驱动时先破坏已有库。
+
+### 2. 行为与能力边界
+
+- full 构建：使用 GDAL/OGR `GPKG` 驱动完成建库、建表、字段增删、要素 CRUD 与空间范围过滤读取；Z 值保留。
+- LITE 构建：不编入 `gpkg_io.cpp`，由桩承接同名符号，调用不崩溃；读桩返回空串，写桩返回结构化中文错误。
+- 本阶段不改 `geopackage_io.cpp` 七表读写、不迁移旧业务路径、不改变现有 `.gpkg` schema 与 Project JSON 契约。
+- `gpkgDeleteField` 仍依赖 GDAL 版本支持；驱动失败会返回结构化 error，不静默吞掉。
+- P2 的 JNI/NAPI 薄封装、Kotlin/ArkTS `NativeGpkg` 门面与 `index.d.ts` 尚未实现，因此当前无公开 API/ABI 变化。
+
+### 3. 构建与符号验证
+
+在 `globecore-harmonyos` 下分别执行 `hvigorw clean` 后再构建，避免复用上一形态 native 产物：
+
+```bat
+hvigorw --mode module -p module=globecore@default -p product=default -p buildMode=full createVersionedHar --no-daemon
+hvigorw --mode module -p module=globecore@default -p product=default -p buildMode=lite createVersionedHar --no-daemon
+```
+
+- full：`BUILD SUCCESSFUL`，`globecore-0.1.5-dev-full.har`，10,610,473 字节；HAR 内 `.so` 为 ELF64/AArch64/DYN。
+- lite：`BUILD SUCCESSFUL`，`globecore-0.1.5-dev-lite.har`，5,377,943 字节；HAR 内 `.so` 为 ELF64/AArch64/DYN。
+- full（HAR 内 stripped `.so`，`llvm-nm -D`）：`GDALOpen=16`、`GDALAllRegister=1`、`RegisterOGRLIBKML=1`、
+  `OGRRegisterAll=1`；`llvm-strings` 命中 `{"ok":true,"inserted":`，证明通用批量写路径已进入 full 产物。
+- full（未裁剪中间产物）：`.symtab` 含全部 `gcbridge::gpkgCreate/ListLayers/CreateLayer/DeleteLayer/CreateField/DeleteField/InsertFeature(s)/UpdateFeature/DeleteFeature/ReadFeatures/GetFeature` 符号（局部 `t`，未导出到动态符号表，符合 P1 仅内部核心的定位）。
+- lite（HAR 内 stripped `.so`，`llvm-nm -D`）：`GDALOpen=0`、`GDALAllRegister=0`、`RegisterOGRLIBKML=0`、
+  `OGRRegisterAll=0`；未裁剪中间产物 `.symtab` 含全部 `gcbridge::gpkg*` 桩及 `readLiteGeoJsonFile`。
+- 两类 HAR 均已归档到 `E:\WorkBuddy\qt_ohos_map_sdk\build\ohos-har\`；HAR 内 `BuildProfile.ets` 分别为
+  `BUILD_MODE_NAME = 'full'` / `'lite'`。工作区源文件 `BuildProfile.ets` 已恢复为 `debug`，避免把构建自动改写混入改动。
+
+### 4. 未覆盖项
+
+- 2026-12-02 时尚未执行真实 `.gpkg` 文件的建库→建表→批量插→范围读→改几何→删要素→删表闭环（当时环境没有可直接运行的
+  x86_64 GDAL/OGR 运行库，OHOS 依赖为 AArch64 静态库）；2026-12-03 已通过 Harmony full HAP 内 NAPI 在真机补完，见第十五节。
+- Android AAR 与桌面目标未在本机链接（Android 缺预构建 `jniLibs/*.a` 的前置条件，桌面缺 GDAL/Qt 依赖）；
+  三处 CMake 接线已补齐，后续在具备依赖的构建机做编译与运行联调。
+- 真实 CRUD 运行验收、JNI/NAPI/ArkTS/Kotlin 门面、旧七表写路径下沉属 P2/P3，不在本次改动内。
+
+### 5. 回退方式
+
+- 删除 `globecore/src/main/cpp/bridge/gpkg_io.cpp`；
+- 删除 `bridge_api.h` 中 `gpkg_*` 声明段；
+- 删除 `lite_gdal_stubs.cpp` 中对应桩；
+- 删除 Android/Harmony full/桌面三处 `CMakeLists.txt` 的 `gpkg_io.cpp` 条目。
+
+以上均为 P1 纯增量改动；旧 `geopackage_io.cpp` 与现有七表业务未动，回退不影响既有工程读写。
+
+## 十五、通用 GeoPackage 真机闭环自测（feature/generic-geopackage-api，2026-12-03）
+
+> @Jin 本节记录 P1 之后的真机运行验收：在 HarmonyOS NEXT 真机 `5KLBB25911200313` 上，用 full HAP 内的
+> NAPI 自测入口真实创建 `.gpkg` 并完成建库、建层、要素 CRUD、字段增删与纯属性图层增删。
+> 改动保留在工作区，未提交。
+
+### 1. 新增与改动文件
+
+- 新增 `globecore-harmonyos/library/src/main/cpp/ohos/napi_gpkg_io.cpp`：导出 `nativeGpkgSelfTest(path)`，
+  内部只调用 `gcbridge::gpkgCreate/ListLayers/CreateLayer/InsertFeatures/ReadFeatures/GetFeature/UpdateFeature/DeleteFeature/CreateField/DeleteField/DeleteLayer`，
+  返回 JSON 报告（`ok/path/sizeBytes/checks/stages/readFinal`）。
+- `globecore-harmonyos/library/src/main/cpp/CMakeLists.txt`：源清单加入 `ohos/napi_gpkg_io.cpp`。
+- `globecore-harmonyos/library/src/main/cpp/ohos/napi_init.cpp`：注册 `RegisterGpkgIo`。
+- `globecore-harmonyos/library/src/main/cpp/types/libglobecore/index.d.ts`：补充 `nativeGpkgSelfTest(path: string): string`。
+- 新增 `globecore-harmonyos/library/src/main/ets/NativeGpkg.ets` 并在 `library/Index.ets` 导出：
+  `NativeGpkg.selfTest(path)`，仅作为调试自测门面，不是稳定 CRUD API。
+- `demo/GlobeCoreDemo/entry/src/main/ets/pages/Index.ets`：新增 `debugAutoTest=gpkg-self-test` 场景，
+  在应用沙箱 `${context.filesDir}/gpkg_selftest.gpkg` 执行自测，并按 800 字符分块写入 hilog 的 `GPKG_SELFTEST`。
+- `globecore/src/main/cpp/bridge/srs.cpp`：`initProjDataPath` 在设置本文件 PROJ 上下文搜索路径的同时，
+  同步调用 `OSRSetPROJSearchPaths`，让 GDAL/OGR 内部上下文也能找到 `proj.db`。
+- `globecore/src/main/cpp/bridge/gpkg_io.cpp`：
+  - `openVector` 先按 `GDAL_OF_VECTOR` 打开，失败后再带 `GDAL_OF_RASTER` 重试，避免 GDAL 拒绝打开零图层空 GPKG，
+    同时不影响 shp 等纯矢量驱动；
+  - `gpkgListLayers` 在只读打开失败时以 update 模式重试一次并立即关闭，覆盖 GDAL 对空库只读拒绝的行为；
+  - 打开失败时输出 `gpkgListLayers` 警告日志，避免只返回空串无法定位。
+- `ohos/napi_gpkg_io.cpp`：自测断言 `featureMatches` 同时兼容 `gpkgGetFeature` 返回的单个 Feature
+  与 `gpkgReadFeatures` 返回的 FeatureCollection。
+
+### 2. 自测覆盖（24 项）
+
+1. `create`：在沙箱内创建空 GeoPackage；
+2. `listEmpty`：空库图层列表为 0；
+3. `createLayer`：创建 `places` 点图层，EPSG:4326，字段 `name/population`；
+4. `listCreatedHasPlaces`：图层元信息与字段正确；
+5. `insertBatch`：批量插入 3 个点，其中第 3 个显式 `__fid=101`；
+6. `readInitialCount3`：全量读取 3 条；
+7. `readBboxCount1`：西安附近 bbox 读取 1 条；
+8. `getFid101`：按 FID 读取 `小岛`；
+9. `updateFid101`：更新名称、人口与几何；
+10. `readUpdatedFid101`：更新后仍 3 条，FID 101 为 `小岛-更新` 且坐标 `109.63,32.59`；
+11. `deleteFid101` / 12. `readAfterDeleteCount2` / 13. `fid101Deleted`：删除并确认剩余 2 条；
+14. `createField` / 15. `listAfterFieldHasNote`：新增字段 `note`；
+16. `deleteField` / 17. `noteRemoved`：删除字段 `note`；
+18. `createTemp` / 19. `listWithTemp` / 20. `deleteTemp`：纯属性图层 `temp_attr` 增删；
+21. `finalLayerPlaces` / 22. `finalTempRemoved`：最终图层集合只剩 `places`；
+23. `readFinalCount2`：重开读取最终 2 条要素；
+24. `fileNonEmpty`：文件非空。
+
+测试数据：西安 `108.94,34.34`、太白山 `107.78,33.96`、小岛 `109.62,32.58`（`__fid=101`）。
+
+### 3. 真机结果
+
+- 设备：`5KLBB25911200313`（HarmonyOS NEXT，arm64-v8a）；
+- 产物：`demo/GlobeCoreDemo/entry/build/default/outputs/default/entry-default-signed.hap`，full 构建；
+- 报告：`ok:true`，`sizeBytes:102400`，24 项检查全部 `ok:true`，`readFinal.total=2`；
+- 文件路径：`/data/storage/el2/base/haps/entry/files/gpkg_selftest.gpkg`；
+- 说明：宿主 shell 对该沙箱路径 `ls` 返回 `Permission denied`，因此文件存在性与大小以应用内
+  `fileNonEmpty` 检查与报告 `sizeBytes` 为准。
+
+首次实跑暴露并修复了两个真实问题：
+
+1. 建层时报 `PROJ: proj_create_from_database: Cannot find proj.db`：PROJ 自身上下文已能读到沙箱 `proj.db`，
+   但 GDAL/OGR 使用独立上下文；补 `OSRSetPROJSearchPaths` 后建层恢复；
+2. 空库 `listEmpty` 返回空串：GDAL 只读 `GDALOpenEx` 拒绝零图层零波段 GPKG 且不设错误信息；
+   补 RASTER 标志并在列表入口增加 update 回退后，空库返回 `[]`。
+
+### 4. 构建与复跑
+
+```powershell
+$env:DEVECO_SDK_HOME = 'C:\Program Files\Huawei\DevEco Studio\sdk'
+Set-Location 'E:\WorkBuddy\qt_ohos_map_sdk\demo\GlobeCoreDemo'
+& 'C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin\hvigorw.bat' `
+  --mode module -p product=default -p buildMode=full assembleHap --no-daemon
+
+$hdc = 'C:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony\toolchains\hdc.exe'
+& $hdc install -r 'entry\build\default\outputs\default\entry-default-signed.hap'
+& $hdc shell hilog -r
+& $hdc shell 'aa force-stop com.example.globecoredemo'
+& $hdc shell 'aa start -a EntryAbility -b com.example.globecoredemo --ps debugAutoTest gpkg-self-test'
+& $hdc shell 'hilog -x' | Select-String 'GPKG_SELFTEST'
+```
+
+注意：本机真机的 `aa start` 不支持 `--es`，字符串参数需用 `--ps <key> <value>`。
+
+### 5. 行为与能力边界
+
+- `NativeGpkg.selfTest(path)` 仅用于调试自测；正式建库/建层/要素 CRUD 的 P2 ArkTS 门面尚未设计定稿，
+  不应作为稳定公开 API 对外承诺。
+- full 构建（`GLOBECORE_LITE=OFF`）才具备真实 GDAL/OGR 能力；LITE 包同名 NAPI 存在，但内部全部走桩，
+  自测会返回 `ok:false` 与中文“不支持”错误，不崩溃。
+- 自测使用同步 NAPI，在 UI 线程执行；P2 正式门面应优先评估异步化，避免大库 CRUD 阻塞界面。
+
+### 6. 回退方式
+
+- 删除 `ohos/napi_gpkg_io.cpp`、`NativeGpkg.ets`，并移除 `napi_init.cpp`、`CMakeLists.txt`、`index.d.ts`、
+  `library/Index.ets`、Demo `Index.ets` 中的自测接线；
+- 如整体回退 P1，再按第十四节回退方式删除 `bridge/gpkg_io.cpp`、`bridge_api.h` 声明、LITE 桩与三处 CMake 条目；
+- 仅回退本轮两项兼容修复时：删除 `srs.cpp` 的 `OSRSetPROJSearchPaths` 调用与 `gpkg_io.cpp` 的 RASTER/update 回退，
+  但这样 full 构建的真实 GPKG 建层与空库列表会重新失败。
+
+## 十六、GPKG 子图层枚举 / 按层独立加载 / QGIS 默认样式（feature/generic-geopackage-api，2026-12-03）
+
+### 1. 目标
+
+多图层 GPKG 此前只能整文件读入一个 `VectorLayer`、套一套 `VectorStyle`，无法复刻 QGIS 的逐层配图与标注。
+本轮把「子图层」提升为一等能力：枚举、按层读取、按层样式/标注/显隐/顺序/拾取，同时读取标准
+`layer_styles` 表中的 QGIS 默认样式。
+
+### 2. 改动文件与行为
+
+- `globecore/src/main/cpp/vector/VectorReader.{h,cpp}`：`readVectorFile` 新增末位 `layerFilter`；
+  非空时只遍历同名子图层，找不到返回 `子图层不存在: <name>`，容量预估/要素预算/顶点预算只按该层计算。
+- `globecore/src/main/cpp/layer/VectorLoader.{h,cpp}`、`VectorLayer.h`：透传 `layerName`，日志追加
+  `[layer:<name>]`，便于多图层并发加载时逐层核对。
+- `globecore/src/main/cpp/core/GlobeEngine.{h,cpp}`：`addVectorLayer` 末位新增
+  `const std::string &layerName = ""`；空串保持旧行为，非空只加载指定子图层。
+- `bridge/gpkg_io.cpp`：
+  - `gpkgListLayers` 每层新增 `geomKind`（`point/line/polygon/none`）、`hasDefaultStyle`、`styleName`；
+    纯属性表（如 `layer_styles`）返回 `geomKind=none`，由宿主决定是否跳过渲染。
+  - 新增 `gpkgGetLayerStyle(path, layer)`：优先 `useAsDefault=1`，否则回退该层最新一条样式；
+    解析 SLD `Single symbol` 的填充/描边/透明度/点大小/标注字段、字号、颜色，返回
+    `{ok,found,layer,geomType,geomKind,fill,fillOpacity,stroke,strokeWidth,strokeOpacity,pointSize,labelField,labelSize,labelColor}`。
+    仅 QML 无 SLD 或表缺失时 `found=false`；分类/分级等复杂渲染暂不解析。
+- `bridge/bridge_api.h`、`ohos/lite_gdal_stubs.cpp`：新增声明与 LITE 同名桩（空串/中文错误，不崩溃）。
+- Harmony 薄封装：`ohos/napi_gpkg_io.cpp` 导出 `nativeGpkgListLayers/nativeGpkgLayerStyle`；
+  `index.d.ts`、`NativeGpkg.ets` 暴露 `listLayers/layerStyle`；`napi_globe_engine.cpp`、
+  `NativeLib.ets`、`NativeMapView.ets` 给 `addVectorLayer` 增加末位可选 `layerName`。
+- Demo `entry/src/main/ets/pages/Index.ets`：新增 `gpkg-sublayers` 调试场景（枚举 → 读样式 → 逐层加载），
+  按 `geomKind=none` 跳过属性表，`city` 层加载后独立隐藏（QGIS 工程中该层也是关闭的）。
+
+### 3. 真机验证（HarmonyOS NEXT，5KLBB25911200313，full HAP）
+
+测试数据：`demo/GlobeCoreDemo/entry/src/main/resources/rawfile/mytest.gpkg`（7 个业务层 + `layer_styles`）。
+
+```powershell
+hdc shell 'aa start -a EntryAbility -b com.example.globecoredemo --ps debugAutoTest gpkg-sublayers'
+hdc shell 'hilog -x' | Select-String 'GPKG_SUBLAYERS'
+```
+
+- `listLayers` 返回 8 层：7 个业务层 + `layer_styles`（`geomKind=none`，Demo 跳过）。
+- 7 个业务层 `styleFound=true`；`city_name` 是唯一带 `labelField=NAME` 的层，标注数 13，不再出现河流层 955 标注糊屏。
+- 逐层独立 index 0..6，`city` 用 `setVectorLayerVisible(index,false)` 单独隐藏；其余层独立显示。
+- 逐层就绪耗时：`city_name 247ms`、`sx_fp_lcp_bgl_xl 436ms`、`一级河流4l 510ms`、`city 565ms`、
+  `farm 574ms`、`county 720ms`、`国家公园边界数据 4115ms`（7 层并发读取/建几何）。
+- 配图结果：河流 `#1F78B4`、县界 `#E77148@32%`、保护区 `#987DB7@51%`、农场 `#F3A6B2`、
+  城市点 `#FF9E17`、`sx_fp_lcp_bgl_xl` 红线 `#E31A1C 7px`，均来自 `layer_styles` 的 SLD。
+- 截图：`build/gpkg-preview/gpkg-sublayers2.jpeg`。
+
+### 4. 已知边界与后续
+
+- SLD 仅解析单符号；QGIS 分类/分级/规则渲染、虚线、图案填充、文字光晕等尚未映射（QML 解析成本高，后续按需扩展）。
+- `layer_styles` 只存样式不存可见性；QGIS 工程中的图层开关需宿主自行决定（Demo 对 `city` 做了隐藏示例）。
+- Android JNI/Kotlin 门面已于第十七节补齐 `layerName/listLayers/layerStyle`；尚未覆盖 GPKG CRUD 全量 Kotlin API。
+- `gpkgListLayers` 会返回纯属性表（`geomKind=none`），渲染侧应显式跳过；这样保留完整 schema 查询能力。
+
+### 5. 回退方式
+
+- 删除 `GlobeEngine::addVectorLayer` 的 `layerName` 参数及 `VectorReader/VectorLoader/VectorLayer` 的透传，
+  即恢复“整文件单图层”旧行为；
+- 删除 `gpkgGetLayerStyle`、`gpkgListLayers` 的 `geomKind/hasDefaultStyle/styleName` 字段、NAPI/ArkTS 门面与 LITE 桩；
+- Demo 侧删除 `gpkg-sublayers` 场景及 `gpkgArgb/gpkgLayerRank/gpkgStyleForLayer/loadMytestGpkgSublayers` 即可，
+  不影响原有 `gpkg-file` 单层加载路径。
+
+### 6. HAR 复出与产物实证（2026-12-03 10:28）
+
+- lite：`build/ohos-har/globecore-0.1.5-dev-lite.har`（5,397,720 B），包内
+  `package/BuildProfile.ets` 为 `BUILD_MODE_NAME = 'lite'`；
+- full：`build/ohos-har/globecore-0.1.5-dev-full.har`（10,635,361 B），包内
+  `BUILD_MODE_NAME = 'full'`；
+- 两版 `libglobecore.so` 均为 ELF64 AArch64；lite 的 `GDALOpen / GDALAllRegister /
+  RegisterOGRLIBKML / OGRRegisterAll` 动态符号计数均为 0，full 分别为 `16 / 1 / 1 / 1`；
+- 两版均含 `nativeGpkgListLayers / nativeGpkgLayerStyle / nativeGpkgSelfTest` 的 NAPI
+  注册名；full 另含 `hasDefaultStyle / geomKind` 字符串，证明子图层与样式代码已入包；
+- 两版同时保留在 `globecore-harmonyos/library/build/default/outputs/default/`，归档副本在
+  `E:\WorkBuddy\qt_ohos_map_sdk\build\ohos-har\`；
+- 构建自动改写的 `globecore-harmonyos/library/BuildProfile.ets` 已恢复为 `debug`，不纳入改动。
+
+## 十七、Android GeoPackage 子图层与样式接线（2026-12-04）
+
+- `NativeMapView.addVectorLayer` 新增末位可选 `layerName: String = ""`，透传至 JNI 与 `GlobeEngine::addVectorLayer`；空串保持现有读取全部子图层行为。
+- 新增 Android `NativeGpkg.listLayers(path)` 和 `NativeGpkg.layerStyle(path, layer)` 门面；JNI 薄封装调用共享 `gcbridge::gpkgListLayers/gpkgGetLayerStyle`，JSON 结构与 Harmony 一致。
+- `globecore/src/main/cpp/CMakeLists.txt` 仅 Android target 编译 `jni/GpkgJni.cpp`，Harmony 继续由 NAPI 接线。
+- 同步更新 Android API 帮助与 README；本轮未包含 Android 的 GPKG CRUD Kotlin 门面。
+- 验证：源码静态核对 Kotlin 调用、JNI 参数顺序、C++ 函数签名与 CMake 条件；未运行 Android 构建或真机验证。
+
+## 十八、GeoPackage 通用 CRUD 门面首轮接线（2026-12-05）
+
+- @Jin `NativeGpkg` 已开始按 `docs/design/generic-geopackage-facade-api-design.md` 实施：Android Kotlin/JNI 与 Harmony ArkTS/NAPI 增加同名 create/deleteDatabase/listLayers/layerStyle、图层/字段/要素 CRUD、范围分页读取和 FID 查询方法。
+- @Jin 双平台走共享 `gcbridge::gpkgFacadeCall` JSON 调度入口；统一目标返回 `{ok:true,data}` / `{ok:false,error:{code,message}}`，Harmony lite 固定返回 `LITE_UNSUPPORTED`。删除数据库包含 `-wal/-shm` sidecar，删除不存在文件幂等成功。
+- @Jin 核心写入几何按 RFC 7946 解释为 WGS84，并转换到目标图层 SRS；显式 FID 接受 GeoJSON 顶层 `Feature.id`，迁移兼容 `properties.__fid`，两者冲突报错；更新时校验 Feature FID 与参数一致。
+- 同步更新 Android/Harmony API HTML、Harmony 包导出类型、README 与设计任务状态。该记录仅记首轮接线，构建、桌面/移动回归和真机验证尚未完成；不视为正式发布。
+- 回退：移除 `gpkgFacadeCall` 与 Kotlin/JNI、ArkTS/NAPI 对应接线，恢复 `NativeGpkg` 原有 listLayers/layerStyle 结果形态，并回退本节文档即可；共享原始 `gpkg*` 核心及 `addVectorLayer(layerName)` 可独立保留。
+
+## 十九、GeoPackage CRUD 门面 Harmony 完整闭环与归档（2026-12-05）
+
+### 改动与验证
+
+- `globecore-harmonyos/library/src/main/ets/NativeGpkg.ets`：为 NAPI dispatcher 参数增加显式 ArkTS 接口类型，修复 ArkTS 严格模式拒绝未声明对象字面量的编译错误。
+- `globecore-harmonyos/library/src/main/cpp/ohos/napi_gpkg_io.cpp`、`src/main/cpp/types/libglobecore/index.d.ts`：将历史 `nativeGpkgSelfTest` 从稳定 NAPI 注册表和类型声明中移除。Demo 自测已改为调用正式 CRUD 门面。
+- `demo/GlobeCoreDemo/entry/src/main/ets/pages/Index.ets`：为 CRUD 测试数据增加 ArkTS 显式类型，新增 `gpkg-lite-check` 场景；README 记录 full CRUD、lite 边界与复跑入口。
+- `docs/design/generic-geopackage-facade-api-design.md`：更新 B/C/D/E/G 阶段状态、剩余 Android 阻塞、验证命令与结果；README 与本文同步 full/lite 验证情况。
+- Harmony full HAR 构建成功（10,636,109 B），归档：`E:\WorkBuddy\qt_ohos_map_sdk\build\ohos-har\globecore-0.1.5-dev-full.har`。
+- Harmony lite HAR 构建成功（5,399,592 B），归档：`E:\WorkBuddy\qt_ohos_map_sdk\build\ohos-har\globecore-0.1.5-dev-lite.har`。构建参数：`-p module=globecore@default -p product=default -p buildMode=full|lite createVersionedHar --no-daemon`。
+- Demo full/lite HAP 均构建成功，参数为 `-p product=default -p buildMode=full|lite assembleHap --no-daemon`。
+- 真机 `5KLBB25911200313`：full `GPKG_SELFTEST` 报告 `ok:true`，18 项公开门面检查全过（FILE_EXISTS/LAYER_EXISTS/FIELD_EXISTS/FID_CONFLICT/FEATURE_NOT_FOUND/LAYER_NOT_FOUND、WGS84↔EPSG:3857、批量事务回滚、binary、范围分页、字段/图层/要素 CRUD 与删库幂等）；`gpkg-sublayers` 成功加载 `mytest.gpkg` 7/7 业务图层；lite `GPKG_LITE_CHECK` 确认 `LITE_UNSUPPORTED`。
+- 符号检查：full 未 strip ELF 有 `GDALOpen` 与 `RegisterOGRLIBKML`；lite 未 strip ELF 无 GDAL/OGR 符号并保留 `readLiteGeoJsonFile`。
+- Android Kotlin 编译、`gpkg_io.cpp` 与 `GpkgJni.cpp` 编译单元已通过；AAR 最终链接仍缺 `globecore/src/main/cpp/jniLibs/arm64-v8a/libcurl.a`，Android 运行测试待依赖补齐后完成。
+- @Jin 构建切换复核发现 full/lite CMake cache 分开，但 Hvigor native `.so` 输出目录共用；不清理切换 buildMode 时 Ninja 可能把另一形态产物判为最新。Demo 与复跑说明均要求切换前 `hvigorw --mode module clean --no-daemon`，再用 ELF 符号和真机结果确认实际形态。
+
+### 回退方式
+
+- 若需撤回本轮仅撤回严格类型修复和 lite 调试入口：恢复 `NativeGpkg.ets` 与 Demo CRUD 类型定义，删除 Demo `gpkg-lite-check` 分支及 README 对应条目。
+- `nativeGpkgSelfTest` 继续保持不公开；如需诊断能力，应仅在 Demo 私有桥或 debug-only target 接回，不要重新加入稳定 `index.d.ts`。
+- 两个 HAR 是可重建产物；代码恢复后按本节命令重新构建即可。
+
+## 二十、Demo 绘制与编辑工具栏合并（2026-12-05）
+
+### 改动与验证
+
+- @Jin `demo/GlobeCoreDemo/entry/src/main/ets/pages/Index.ets`：左侧功能坞原「绘制」入口改为「编辑」，点击直接显隐底部统一编辑工具栏；左侧说明面板标题与按钮文案同步为「编辑工具 / 开启编辑工具栏 / 清空全部编辑要素」。
+- @Jin 底部原「绘制工具栏 + 选择/移动第二行」合并为单行，保留 `#E60B1626` 深色圆角外观与 `borderRadius(24)`；按钮顺序为 `点 / 线 / 面 / 图标 / 编辑 / 取消或撤销 / 完成 / 删除 / 收起 / 清空`。
+- @Jin 选择模式复用第五个「编辑」按钮：进入选择/移动模式时高亮，`撤销` 切换为 `取消`；`删除` 仅在选择模式且已选中要素时启用，否则半透明禁用。切回点/线/面/图标会清除选中，避免删除按钮状态残留。
+- @Jin 「编辑」为双字按钮，58vp 会被省略号截断；调整为 62vp，整行按钮、间距与内边距合计恰好 700vp。相关提示统一为「先选中再移动/删除」，不再提旧版「删除要素」。
+- @Jin `demo/GlobeCoreDemo/README.md`：功能表与「GeoPackage 绘制编辑」章节同步单行工具栏、按钮含义与删除禁用规则。
+- 构建：`hvigorw --mode module -p product=default -p buildMode=full assembleHap --no-daemon`，`BUILD SUCCESSFUL in 28 s 51 ms`；HAP 安装至真机 `5KLBB25911200313`。
+- 真机验证：左侧「编辑」打开工具栏后单行布局无溢出；点击 `点1` 选中后提示 `已选中 点1（fid=4）` 且 `删除` 启用；点 `取消` 后提示 `已取消选中要素`、`删除` 恢复禁用，要素未删除；切回 `点` 后按钮恢复 `撤销` 且删除禁用。
+- 删除闭环：临时新增 `点2`（fid=5）后进入编辑模式选中并删除，提示 `已删除 点2`，`删除` 恢复禁用，overlay 刷新；原有 4 个测试要素保持不变。
+- 收起验证：点 `收起` 后工具栏隐藏，状态提示 `编辑工具栏已收起，已完成和已落库要素保留`；再次点左侧「编辑」可重新打开。
+- 截图证据：`E:\WorkBuddy\qt_ohos_map_sdk\dist\edit_toolbar_final.jpeg`、`edit_selected.jpeg`、`temp_deleted.jpeg`、`toolbar_collapsed.jpeg`。
+
+### 回退方式
+
+- 仅回退 Demo UI：恢复 `Index.ets` 中「绘制」入口与两行工具栏，删除 `EditToolButton` 和选择模式联动文案；SDK 与 GeoPackage 门面无需改动。
+- 同步回退 `demo/GlobeCoreDemo/README.md` 中单行工具栏、按钮顺序与删除禁用说明即可。

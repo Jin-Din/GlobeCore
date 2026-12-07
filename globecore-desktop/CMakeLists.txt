@@ -243,7 +243,9 @@ add_library(globecore STATIC
         ${GLOBECORE_ENGINE_ROOT}/bridge/srs.cpp
         ${GLOBECORE_ENGINE_ROOT}/bridge/gdal_info.cpp
         ${GLOBECORE_ENGINE_ROOT}/bridge/layer_info.cpp
-        ${GLOBECORE_ENGINE_ROOT}/bridge/vector_io.cpp)
+        ${GLOBECORE_ENGINE_ROOT}/bridge/vector_io.cpp
+        # @Jin 通用 GeoPackage/OGR CRUD（提案 P1）
+        ${GLOBECORE_ENGINE_ROOT}/bridge/gpkg_io.cpp)
 
 # 引擎以引擎根为基准包含自身头（"core/GlobeEngine.h"），三方头以 include/ 为基准（<curl/curl.h>、"gdal/xxx.h"）
 target_include_directories(globecore PUBLIC

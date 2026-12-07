@@ -4,6 +4,7 @@
 #include <mutex>
 #include <string>
 
+#include "gdal/ogr_srs_api.h"
 #include "proj/proj.h"
 
 #include "bridge_api.h"
@@ -63,6 +64,10 @@ void initProjDataPath(const std::string &path) {
     PJ_CONTEXT *ctx = getProjContext();
     const char *cPath = path.c_str();
     proj_context_set_search_paths(ctx, 1, &cPath);
+    // @Jin GDAL/OGR 使用自己内部的 PROJ 上下文，只设置本文件 g_proj_ctx 的搜索路径不够；
+    // 不同步 OSR 路径时 GPKG 建层（EPSG:4326）会报 "Cannot find proj.db"。
+    const char *searchPaths[2] = {cPath, nullptr};
+    OSRSetPROJSearchPaths(searchPaths);
 
     PJ *test = proj_create(ctx, "EPSG:4326");
     if (test) {

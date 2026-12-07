@@ -217,7 +217,8 @@ fun setLocationMarkerIcon(iconArgb: IntArray, iconW: Int, iconH: Int): Unit</cod
     iconW: Int = 0,
     iconH: Int = 0,
     extent: VectorExtent? = null,
-    maxFeatures: Int = 0
+    maxFeatures: Int = 0,
+    layerName: String = ""
 ): Int</code></pre><p>加载 GDAL/OGR 可打开的 shp、kml、kmz、geojson、gpkg 等文件。成功返回图层索引，失败返回 -1。<code>extent=null</code> 表示全量加载；<code>maxFeatures=0</code> 使用 native 保护上限。</p></div><div class="api"><h4>@Jin 实验性在线 GeoJSON URL</h4><p>当前 <code>path</code> 参数除本地文件外，也可直接传入公开 <code>http://</code> 或 <code>https://</code> GeoJSON 地址。该能力为 P0 实验特性：native 先下载到应用私有缓存，再交给 GDAL/OGR 解析，不依赖 GDAL <code>/vsicurl/</code>。</p><pre><code>val provinceUrl = "http://210.74.129.84:8520/app-pub/web-data/geojson/district/province.json"
 val index = map.addVectorLayer(
     path = provinceUrl,
@@ -393,6 +394,29 @@ val onlineIdx = map.addVectorLayer(
 <section id="maintenance"><h2>17. 文档维护约定</h2><!-- @Jin 用户追加的维护要求：Android API 文档属于定稿交付物，公开 API 变更必须同次更新。 -->
 <div class="notebox"><p><b>@Jin 维护规则：</b>以后新增、修改、废弃或删除 Android 公开 API，必须在同一次定稿改动中同步更新 <code>docs/api/android-api-guide.html</code>。至少核对函数签名、参数含义、返回值、线程/生命周期约束、示例代码、排错说明和版本 README 记录。</p><p><b>@Jin：</b>实验性 API 必须在文档中明确标注“实验性/可回退”，不得让宿主误认为是稳定接口。在线 GeoJSON P0 即按此规则标注回退常量、缓存路径和暂不支持的 headers/token 能力。</p></div>
 <p class="muted small">文档生成日期：2026-10-27。若源码 KDoc 与本文不一致，以当前源码为准，同时视为文档欠账，应立即修订。</p></section>
+<section id="gpkg"><h2>@Jin NativeGpkg 通用 GeoPackage CRUD（实验性）</h2><div class="notebox"><p>full 构建支持真实 GeoPackage 读写；lite 返回 <code>{ok:false,error:{code:"LITE_UNSUPPORTED",message:...}}</code>。所有方法返回 JSON 字符串，统一为 <code>{ok:true,data:...}</code> 或 <code>{ok:false,error:{code,message}}</code>。输入/输出 GeoJSON 坐标为 WGS84；Feature 的顶层 <code>id</code> 是 FID，旧 <code>properties.__fid</code> 暂兼容。</p></div><pre><code>object NativeGpkg {
+  fun create(path: String, overwrite: Boolean = false): String
+  fun deleteDatabase(path: String): String
+  fun listLayers(path: String): String
+  fun layerStyle(path: String, layer: String): String
+  fun createLayer(path: String, layer: String, geomType: String, epsg: Int = 4326, fieldsJson: String = "[]"): String
+  fun deleteLayer(path: String, layer: String): String
+  fun createField(path: String, layer: String, name: String, type: String, width: Int = 0): String
+  fun deleteField(path: String, layer: String, name: String): String
+  fun insertFeature(path: String, layer: String, featureJson: String): String
+  fun insertFeatures(path: String, layer: String, featureCollectionJson: String): String
+  fun updateFeature(path: String, layer: String, fid: Long, featureJson: String): String
+  fun deleteFeature(path: String, layer: String, fid: Long): String
+  fun readFeatures(path: String, layer: String, bbox: GpkgBbox? = null, limit: Int = 0, offset: Int = 0): String
+  fun getFeature(path: String, layer: String, fid: Long): String
+}</code></pre><p><code>listLayers</code> 返回 <code>data</code> 图层数组，包含几何类型、EPSG、字段和默认样式标记；<code>layerStyle</code> 解析 QGIS SLD 单符号子集，分类/分级渲染与 QML 暂不支持。批量插入为单事务，失败整批回滚；删除不存在的数据库幂等成功；按 FID 未命中返回 <code>ok:true,data:null</code>。</p><pre><code>val created = NativeGpkg.create(gpkgPath)
+val layer = NativeGpkg.createLayer(gpkgPath, "places", "point", 4326,
+    "[{\"name\":\"name\",\"type\":\"string\"}]")
+val inserted = NativeGpkg.insertFeature(gpkgPath, "places",
+    "{\"type\":\"Feature\",\"geometry\":{\"type\":\"Point\",\"coordinates\":[108.9,34.3]},\"properties\":{\"name\":\"Xi'an\"}}")
+val layers = NativeGpkg.listLayers(gpkgPath) // JSON envelope: parse data
+val style = NativeGpkg.layerStyle(gpkgPath, "county")
+val index = map.addVectorLayer(gpkgPath, VectorStyle(), layerName = "county")</code></pre></section>
 </main></div>
 <script>
 // @Jin 纯本地目录筛选，不依赖外部资源，便于离线浏览 API 文档。

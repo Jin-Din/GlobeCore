@@ -15,9 +15,10 @@ namespace globecore {
 VectorLoader::VectorLoader(std::string path, VectorStyle style,
                            bool hasExtent, double minLon, double minLat,
                            double maxLon, double maxLat, int maxFeatures,
-                           std::string vectorCacheDir)
+                           std::string vectorCacheDir, std::string layerName)
     : style_(style),
       vectorCacheDir_(std::move(vectorCacheDir)),
+      layerName_(std::move(layerName)),
       hasExtent_(hasExtent), minLon_(minLon), minLat_(minLat), maxLon_(maxLon), maxLat_(maxLat),
       maxFeatures_(maxFeatures) {
     // @Jin 旧 addVectorLayer 通路：维持 P0 的 http 前缀隐式映射（双参 resolve 内部转 Url/File）。
@@ -27,6 +28,8 @@ VectorLoader::VectorLoader(std::string path, VectorStyle style,
     cachePath_ = resolved.cachePath;
     effectivePath_ = sourceKind_ == SourceKind::File ? path_ : std::string();
     sourceLogName_ = resolved.safeLogName;
+    // @Jin 日志带上子图层名，便于多图层 GPKG 拆分加载时逐层核对。
+    if (!layerName_.empty()) sourceLogName_ += " [layer:" + layerName_ + "]";
 }
 
 // @Jin addGeoJSONLayer 显式来源构造：kind 由引擎层 url/data 互斥校验后确定，构造期完成缓存路径解析。
@@ -184,7 +187,7 @@ void VectorLoader::run() {
         for (const auto &kv : style_.featureOverrides)
             if (kv.second.hasLabel) labelOv[kv.first] = kv.second.labelField;
         VectorReadResult r = readVectorFile(readPath, style_.labelField, hasExtent, a, b, c, d, cap,
-                                            labelOv.empty() ? nullptr : &labelOv);
+                                            labelOv.empty() ? nullptr : &labelOv, layerName_);
         const auto t1 = std::chrono::steady_clock::now();
         if (abort_.load()) {
             std::lock_guard<std::mutex> lk(mtx_);

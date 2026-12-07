@@ -441,7 +441,9 @@ export struct NativeMapView {
    */
   addVectorLayer(path: string, style: VectorStyle,
     iconArgb: number[] | undefined = undefined, iconW: number = 0, iconH: number = 0,
-    extent: VectorExtent | undefined = undefined, maxFeatures: number = 0): number {
+    extent: VectorExtent | undefined = undefined, maxFeatures: number = 0,
+    // @Jin 多图层 GPKG 子层过滤：空串读取全部图层，非空只读指定子图层。
+    layerName: string = ''): number {
     const index = NativeLib.nativeAddVectorLayer(this.nativeHandle, path,
       style.fillColor, style.outlineColor, style.outlineWidth,
       style.lineColor, style.lineWidth, style.pointColor, style.pointRadiusDp,
@@ -455,7 +457,7 @@ export struct NativeMapView {
       extent !== undefined && extent !== null ? extent.minLat : 0.0,
       extent !== undefined && extent !== null ? extent.maxLon : 0.0,
       extent !== undefined && extent !== null ? extent.maxLat : 0.0,
-      maxFeatures, this.vectorCacheDir);
+      maxFeatures, this.vectorCacheDir, layerName);
     this.requestRender();
     return index;
   }

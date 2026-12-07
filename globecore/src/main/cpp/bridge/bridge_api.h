@@ -72,6 +72,66 @@ bool updateFeatureAttributes(const std::string &path, long long featureId,
 /// 按 FID 单要素全字段回取（句柄 LRU 缓存复用）：{"fields":{...}}；未找到/打不开返回空串
 std::string getFeatureAttributes(const std::string &path, long long featureId);
 
+// ── @Jin gpkg_io.cpp：通用 GeoPackage/OGR 数据源 CRUD（提案 P1，full 构建可用） ──
+
+/// 新建空 GeoPackage；overwrite=true 时先删除已有文件。返回 {"ok":...}
+std::string gpkgCreate(const std::string &path, bool overwrite);
+
+/// 图层清单与 schema（JSON 数组）；数据源打不开返回空串
+std::string gpkgListLayers(const std::string &path);
+
+/// @Jin 读取图层在 layer_styles 中的 QGIS 默认样式（SLD 单符号子集）：
+/// {"ok":true,"found":true,"layer":"...","geomType":"...","fill":"#RRGGBB","fillOpacity":0.32,
+///  "stroke":"#RRGGBB","strokeWidth":1,"strokeOpacity":0.32,
+///  "pointSize":9,"labelField":"NAME","labelSize":13,"labelColor":"#RRGGBB"}
+/// 无样式表/无可用 SLD 时 found=false；图层不存在返回 ok=false。
+std::string gpkgGetLayerStyle(const std::string &path, const std::string &layer);
+
+/// 建图层；geomType 取 none/point/linestring/polygon/multi*，fieldsJson 为字段数组
+std::string gpkgCreateLayer(const std::string &path, const std::string &layer,
+                            const std::string &geomType, int epsg,
+                            const std::string &fieldsJson);
+
+/// 删图层
+std::string gpkgDeleteLayer(const std::string &path, const std::string &layer);
+
+/// 字段增删
+std::string gpkgCreateField(const std::string &path, const std::string &layer,
+                            const std::string &name, const std::string &type, int width);
+std::string gpkgDeleteField(const std::string &path, const std::string &layer,
+                            const std::string &name);
+
+/// 单要素新增；Feature JSON 的 properties.__fid>0 时按 SetFID 落盘。
+/// 返回 {"ok":true,"fid":N} 或 {"ok":false,"error":"..."}
+std::string gpkgInsertFeature(const std::string &path, const std::string &layer,
+                              const std::string &featureJson);
+
+/// 批量新增（内部 StartTransaction/Commit，失败 Rollback）
+std::string gpkgInsertFeatures(const std::string &path, const std::string &layer,
+                               const std::string &featureCollectionJson);
+
+/// 按 FID 更新；缺省字段/geometry 保持原值。返回 {"ok":...}
+std::string gpkgUpdateFeature(const std::string &path, const std::string &layer,
+                              long long fid, const std::string &featureJson);
+
+/// 按 FID 删除要素
+std::string gpkgDeleteFeature(const std::string &path, const std::string &layer,
+                              long long fid);
+
+/// 按图层读要素（GeoJSON FeatureCollection，含 total）；四至任一 NaN 不过滤，
+/// limit<=0 不分页。数据源打不开返回空串。
+std::string gpkgReadFeatures(const std::string &path, const std::string &layer,
+                             double minLon, double minLat, double maxLon, double maxLat,
+                             int limit, int offset);
+
+/// 按 FID 取单要素（GeoJSON Feature）；未命中返回空串
+std::string gpkgGetFeature(const std::string &path, const std::string &layer,
+                           long long fid);
+
+// @Jin Stable cross-platform facade dispatcher. argsJson is one operation-specific JSON object;
+// every response uses {ok,data} or {ok:false,error:{code,message}}.
+std::string gpkgFacadeCall(const std::string &operation, const std::string &argsJson);
+
 } // namespace gcbridge
 
 #endif // GLOBECORE_BRIDGE_API_H

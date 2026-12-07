@@ -33,6 +33,8 @@ namespace globecore {
 struct VectorLayer {
     /// 矢量源文件路径（shp/kml/kmz/dwg/dxf 等，GDAL/OGR 可打开的格式）
     std::string sourcePath;
+    /// @Jin 多图层数据源当前读取的子图层名（空串=全部图层；仅供诊断/未来逐层能力复用）。
+    std::string layerName;
     /// 渲染样式（填充/描边/线/点颜色与线宽）
     VectorStyle style;
     /// 图层可见性（对齐 参考实现 Layer.isEnabled）：false 时 Renderer 整层跳过绘制。默认 true。
@@ -163,10 +165,13 @@ struct VectorLayer {
                 bool hasExtent = false, double minLon = 0.0, double minLat = 0.0,
                 double maxLon = 0.0, double maxLat = 0.0, int maxFeatures = 0,
                 // @Jin 在线 GeoJSON 实验能力需要宿主私有缓存目录；本地矢量默认空串保持旧行为。
-                std::string vectorCacheDir = std::string())
-        : sourcePath(std::move(path)), style(style_) {
+                std::string vectorCacheDir = std::string(),
+                // @Jin 多图层 GPKG 子层过滤：空串读取全部图层，非空只读指定子图层。
+                std::string layerName_ = std::string())
+        : sourcePath(std::move(path)), layerName(std::move(layerName_)), style(style_) {
         loader = std::make_unique<VectorLoader>(sourcePath, style, hasExtent, minLon, minLat,
-                                                maxLon, maxLat, maxFeatures, std::move(vectorCacheDir));
+                                                maxLon, maxLat, maxFeatures, std::move(vectorCacheDir),
+                                                layerName);
     }
 
     // @Jin addGeoJSONLayer 专用构造：显式 SourceKind（File/Url/Data）；Data 时 inlineData 携带 GeoJSON 字符串。

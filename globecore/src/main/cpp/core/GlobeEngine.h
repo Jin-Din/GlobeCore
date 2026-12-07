@@ -158,7 +158,9 @@ public:
                        bool hasExtent = false, double minLon = 0.0, double minLat = 0.0,
                        double maxLon = 0.0, double maxLat = 0.0, int maxFeatures = 0,
                        // @Jin P0 在线 GeoJSON 实验能力：Android 传应用私有缓存目录，本地文件默认空串。
-                       const std::string &vectorCacheDir = std::string());
+                       const std::string &vectorCacheDir = std::string(),
+                       // @Jin 多图层 GPKG 子层过滤：空串读取全部图层，非空只读指定子图层。
+                       const std::string &layerName = std::string());
 
     /// @Jin 专用 GeoJSON 图层入口（实验性，开关 RemoteVectorCache::kExperimentalGeoJsonLayerApi）。
     /// [url] 为本地文件绝对路径或 http(s) GeoJSON 地址；[data] 为 GeoJSON 结构字符串。二者互斥：

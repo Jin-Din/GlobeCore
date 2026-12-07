@@ -44,6 +44,12 @@ else
 fi
 export API GC_PFX
 
+# @Jin 允许只构建指定 ABI（逗号或空格分隔），例如 GC_ABIS=arm64-v8a 可避免本地重复编 x86_64。
+if [ -n "${GC_ABIS:-}" ]; then
+  GC_ABIS="${GC_ABIS//,/ }"
+  read -r -a ABIS <<< "$GC_ABIS"
+fi
+
 # 构建工作区根：放 ndk/、cmake/、export/、third-party/ 等子目录；默认即脚本目录，可环境变量覆盖
 # WSL 且脚本位于 Windows 挂载盘（/mnt/<盘>，9p/drvfs）时：NDK/cmake 解压出的符号链接与可执行位
 # 无法保留（clang 等变成坏链接），交叉编译必然失败。此时自动把工作区重定向到 WSL 原生目录（ext4），

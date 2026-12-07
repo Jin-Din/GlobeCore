@@ -143,7 +143,9 @@ else()
             ${GLOBECORE_ENGINE_ROOT}/bridge/srs.cpp
             ${GLOBECORE_ENGINE_ROOT}/bridge/gdal_info.cpp
             ${GLOBECORE_ENGINE_ROOT}/bridge/layer_info.cpp
-            ${GLOBECORE_ENGINE_ROOT}/bridge/vector_io.cpp)
+            ${GLOBECORE_ENGINE_ROOT}/bridge/vector_io.cpp
+            # @Jin 通用 GeoPackage/OGR CRUD（提案 P1，LITE 下由 lite_gdal_stubs.cpp 提供同名桩）
+            ${GLOBECORE_ENGINE_ROOT}/bridge/gpkg_io.cpp)
 endif()
 
 add_library(${CMAKE_PROJECT_NAME} SHARED
@@ -161,6 +163,8 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         ohos/napi_gdal_info.cpp
         ohos/napi_layer_info.cpp
         ohos/napi_vector_io.cpp
+        # @Jin 通用 GeoPackage/OGR P1 真机自测 NAPI（完整 P2 门面待后续）
+        ohos/napi_gpkg_io.cpp
         # @Jin Cesium quantized-mesh 地形核心 NAPI（layer.json + 网格数学 + available 判断）
         ohos/napi_terrain_core.cpp
         # ── 引擎源：与 Android CMakeLists 同一清单，仅去掉 jni/ 桥接 ──

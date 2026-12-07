@@ -14,6 +14,8 @@ napi_value RegisterSrs(napi_env env, napi_value exports);
 napi_value RegisterGdalInfo(napi_env env, napi_value exports);
 napi_value RegisterLayerInfo(napi_env env, napi_value exports);
 napi_value RegisterVectorIo(napi_env env, napi_value exports);
+// @Jin 通用 GeoPackage/OGR P1 真机自测入口。
+napi_value RegisterGpkgIo(napi_env env, napi_value exports);
 // @Jin Cesium quantized-mesh 地形核心（layer.json + 网格数学 + available 判断）。
 napi_value RegisterTerrainCore(napi_env env, napi_value exports);
 
@@ -50,6 +52,7 @@ napi_value Init(napi_env env, napi_value exports) {
     RegisterGdalInfo(env, exports);
     RegisterLayerInfo(env, exports);
     RegisterVectorIo(env, exports);
+    RegisterGpkgIo(env, exports);
     RegisterTerrainCore(env, exports);
     // 缓存 exports 引用，XComponent 加载后 ResolveNativeXComponent 可通过它取组件
     napi_create_reference(env, exports, 1, &g_exportsRef);
