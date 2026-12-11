@@ -58,6 +58,7 @@ OpenGL ES 2.0 绘制全部在 native 完成，并内联编译了 GDAL/OGR、PROJ
 - @Jin exp1e~exp1h 系列仍按实验提交管理，开关与回退方式见 `docs/jin-modification-records.md` 第五节
 - @Jin 天地图 4490 注记字小已由 `geoSourceLevelBias=-1` 解决（清晰、字号对齐 3857）；残余高纬 sec(φ)≈1.2 倍轻微垂直拉高为 c 切片像元扁率的服务固有特性，`geoVerticalCompensation` 补偿能力已实现但实验封存（默认 1.0），专项讨论后再启用；注意 serviceZoomOffset 负档会 GPU 放大模糊、不用于字号修复
 - @Jin 未解决待办：陕西省级大面 3D 地形遮挡；4490 高纬轻微拉高的补偿定稿（geoVerticalCompensation 封存中）；Android JNI 补 TileLayerOptions（zoomOffset/geoVerticalCompensation）；高斯泼溅 GLB 点云管线；heightOffset 步进节流防抖；政务版陕西底图（地址待核实）；Android JNI/Kotlin 移植 addTileLayerWithLayerOptions/addTileset3DWithOptions（含 3D Tiles 系列入口，C++ 核心已双端共用）
+- @Jin 阶段归档（2026-12-11）：已完成工作总结、全分支状态矩阵、云端同步核验与分类待办见 `docs/work-archive-20261211.md`
 - @Jin 原“全局 LOD 偏移改造为单图层参数”待办已于 2026-11-11 完成（`setLayerZoomOffset`，Harmony 全链路 + API 文档）
 - @Jin 3D Tiles(b3dm) 已随 `feature/3dtiles-b3dm` 合入主线（2026-11-11），仍按实验能力管理：纹理解码已通，PBR/i3dm/pnts/cmpt、要素拾取、磁盘缓存、高斯泼溅未支持，回退方式见 `docs/jin-modification-records.md` 与 `docs/design/3dtiles-b3dm-plan.md`
 
