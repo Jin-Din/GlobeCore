@@ -125,6 +125,12 @@ private:
     /// 查询某经纬度处的地形高度（米，椭球面以上）。
     /// @Jin: 3D 渲染瓦片存在多级 LOD，查询按 DEM bbox 覆盖关系匹配，而不是要求渲染瓦片 key 与注入 key 相同。
     double sampleTerrainHeight(const GlobeTile &tile, double lon, double lat) const;
+    /// @Jin 不依赖渲染瓦片查询当前已加载 DEM，供动态 overlay 的点/线/面在上传时烘焙地形高度。
+    double sampleTerrainSurfaceHeight(double lon, double lat) const;
+    /// @Jin 动态 overlay 点/线/面按当前 DEM 烘焙；返回地形修订号是否要求该层重新上传。
+    bool overlayNeedsTerrainRebake(const VectorLayer &vl) const;
+    /// @Jin 回收 3D 矢量 VBO 并重置上传游标，供 overlay 在新 DEM 到达后按地形高度重烘焙。
+    void resetGlobeVectorUpload(VectorLayer &vl, bool deleteVbo);
     /// @Jin 从当前 DEM 集合求全局保守高程，供四叉树把地形抬升纳入地平线/视锥剔除。
     double terrainCullMarginM() const;
     /// @Jin 在生成 3D 相机前同步目标地形高与安全壳，避免放大时眼点落入山脊。

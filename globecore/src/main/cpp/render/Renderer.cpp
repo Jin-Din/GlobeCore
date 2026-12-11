@@ -713,6 +713,9 @@ inline Vec3 worldXYToCartesian(double wx, double wy, double altMeters) {
     return out;
 }
 
+// @Jin 动态 overlay 贴地偏移：数值很小，只用于避免与影像/地形表面 z-fighting；山体跟随由 DEM 高度承担。
+constexpr double kOverlayTerrainLiftMeters = 8.0;
+
 // 定位标记尺寸：屏幕固定 dp（乘屏幕密度得 px），三角扇圆分段数
 constexpr int kMarkerSegments = 32;
 constexpr double kMarkerDotRadiusDp = 6.0;  // 蓝心半径（dp）
@@ -2245,18 +2248,91 @@ void Renderer::updateNavigatorTerrainFrame() {
     nav_.setTerrainSurfaceHeights(targetHeight, std::max(targetHeight, safetyHeight));
 }
 
-double Renderer::sampleTerrainHeight(const GlobeTile &tile, double lon, double lat) const {
-    (void)tile;
-    // @Jin: 3D 叶瓦片会随屏幕误差在 z9-z12 等多级 LOD 间切换，而 ArkTS 当前只注入固定引擎级的一批 DEM；
-    // @Jin: 因此这里不能再按渲染瓦片自身的 (z,x,y) 精确取缓存，需按经纬度从覆盖该点的 DEM bbox 中采样。
+double Renderer::sampleTerrainSurfaceHeight(double lon, double lat) const {
+    // @Jin 动态 overlay 没有渲染瓦片上下文，直接按经纬度查找已注入的 DEM bbox 并双线性插值。
     for (const auto &entry : terrainCache_) {
         const QuantizedMeshData &dem = entry.second;
         if (lon >= dem.lonMin && lon <= dem.lonMax && lat >= dem.latMin && lat <= dem.latMax) {
             return dem.sampleHeight(lon, lat);
         }
     }
-    // @Jin: 没有任何 DEM 精确覆盖该点时返回 0；不能拿任意缓存块钳制外推，否则会把邻区山体贴到错误位置。
+    // @Jin 样例区域 DEM 尚未到达时回退椭球面；后续地形到达会触发矢量层重建/重传而不是错误外推。
     return 0.0;
+}
+
+bool Renderer::overlayNeedsTerrainRebake(const VectorLayer &vl) const {
+    // @Jin 只有动态 overlay 需要按地形重烘焙；文件矢量保持原有 alt=0/显式高程语义，避免无关层反复上传。
+    if (!vl.isOverlay || !vl.globeUploadDone) return false;
+    if (vl.globeOverlayTerrainRevision == terrainCacheRevision_) return false;
+    // @Jin 修订号变化可能由远处 DEM 插入或淘汰引起，检查 bbox 相交后再重建，减少移动浏览时的无效重传。
+    for (const auto &entry : terrainCache_) {
+        const QuantizedMeshData &dem = entry.second;
+        if (vl.geom.empty()) continue;
+        // @Jin VectorGeometry 保存的是归一化世界坐标，转成经纬度 bbox 后判断新 DEM 是否与样例范围相交。
+        double minLon = 0.0, minLat = 0.0, maxLon = 0.0, maxLat = 0.0;
+        bool hasBBox = false;
+        auto includeWorldPoint = [&](double wx, double wy) {
+            double lon = 0.0, lat = 0.0;
+            worldXYToGeographic(wx, wy, lon, lat);
+            if (!hasBBox) {
+                minLon = maxLon = lon;
+                minLat = maxLat = lat;
+                hasBBox = true;
+            } else {
+                minLon = std::min(minLon, lon);
+                maxLon = std::max(maxLon, lon);
+                minLat = std::min(minLat, lat);
+                maxLat = std::max(maxLat, lat);
+            }
+        };
+        auto includeWorldPoints = [&](const std::vector<float> &values, size_t stride) {
+            for (size_t i = 0; i + 1 < values.size(); i += stride) {
+                includeWorldPoint(vl.geom.originWx + static_cast<double>(values[i]),
+                                  vl.geom.originWy + static_cast<double>(values[i + 1]));
+            }
+        };
+        // @Jin 动态 overlay 数据量很小，这里只在 DEM 修订变化后按点坐标扫一次，避免给文件巨层增加每帧成本。
+        includeWorldPoints(vl.geom.pointCoords, 2);
+        includeWorldPoints(vl.geom.outlineVerts, 8);
+        includeWorldPoints(vl.geom.lineVerts, 8);
+        includeWorldPoints(vl.geom.fillVerts, 7);
+        if (!hasBBox) continue;
+        if (!(dem.lonMax < minLon || dem.lonMin > maxLon ||
+              dem.latMax < minLat || dem.latMin > maxLat)) {
+            return true;
+        }
+    }
+    // @Jin 没有相交 DEM 时，若本次 revision 来自清空/淘汰而非远处新增，也允许回到椭球面后等待下批 DEM 再贴合。
+    return terrainCache_.empty() && vl.globeOverlayTerrainRevision != 0;
+}
+
+void Renderer::resetGlobeVectorUpload(VectorLayer &vl, bool deleteVbo) {
+    // @Jin 只重置 3D 球面 chunk，不动 2D VBO/CPU geom；overlay 的几何数据仍由 loader 保留。
+    auto releaseChunks = [&](std::vector<VectorLayer::GlobeChunk> &chunks) {
+        if (deleteVbo) {
+            for (auto &chunk : chunks) {
+                if (chunk.vbo != 0) glDeleteBuffers(1, &chunk.vbo);
+            }
+        }
+        chunks.clear();
+    };
+    releaseChunks(vl.globeFillChunks);
+    releaseChunks(vl.globeOutlineChunks);
+    releaseChunks(vl.globeLineChunks);
+    releaseChunks(vl.globePointChunks);
+    releaseChunks(vl.globeIconChunks);
+    releaseChunks(vl.globeExtrudeChunks);
+    vl.globeUploadFeat = 0;
+    vl.globeUploadPoint = 0;
+    vl.globeUploadExtrude = 0;
+    vl.globeUploadDone = false;
+}
+
+double Renderer::sampleTerrainHeight(const GlobeTile &tile, double lon, double lat) const {
+    (void)tile;
+    // @Jin: 3D 叶瓦片会随屏幕误差在 z9-z12 等多级 LOD 间切换，而 ArkTS 当前只注入固定引擎级的一批 DEM；
+    // @Jin: 因此这里不能再按渲染瓦片自身的 (z,x,y) 精确取缓存，需按经纬度从覆盖该点的 DEM bbox 中采样。
+    return sampleTerrainSurfaceHeight(lon, lat);
 }
 
 uint64_t Renderer::terrainSignatureForTile(const GlobeTile &tile) const {
@@ -3492,6 +3568,14 @@ void Renderer::uploadGlobeVecChunks(VectorLayer &vl) {
     // 本层是否带逐顶点高程：true 时按真实 alt 烘焙 ECEF、并逐顶点传 mode 门控着色器 uVecAlt；
     // false 时并行高程数组皆空，走 alt=0/mode=0（等价旧「整层贴地抬升」，零额外内存/耗时）。
     const bool useElev = geom.hasElevation();
+    // @Jin 运行时叠加层没有逐顶点高程数组；3D 上传时从当前 DEM 采样并烘焙真实地形高度。
+    const bool drapeOverlayToTerrain = vl.isOverlay;
+    const auto overlaySurfaceAlt = [&](double wx, double wy) -> float {
+        if (!drapeOverlayToTerrain) return 0.0f;
+        double lon = 0.0, lat = 0.0;
+        worldXYToGeographic(wx, wy, lon, lat);
+        return static_cast<float>(sampleTerrainSurfaceHeight(lon, lat) + kOverlayTerrainLiftMeters);
+    };
 
     // 分帧预算：与 2D 同「每组必成 + 超时即停」——每帧至少完整推进一个要素组（或点组）再查
     // deadline，超了让位本帧，由调用侧（renderGlobeVectors3D Pass 1）置 needRedraw 下帧续传。
@@ -3530,10 +3614,11 @@ void Renderer::uploadGlobeVecChunks(VectorLayer &vl) {
             verts.reserve((fEnd - fStart) / kColorFloatsPerVertex * kGlobeFillFloatsPerVertex);
             for (size_t i = fStart; i + (size_t)kColorFloatsPerVertex - 1 < fEnd; i += kColorFloatsPerVertex) {
                 const size_t vi = i / kColorFloatsPerVertex;
-                const float alt = useElev ? geom.fillAlt[vi] : 0.0f;
-                const float md = useElev ? geom.fillMode[vi] : 0.0f;
-                const Vec3 p = worldXYToCartesian(ox + static_cast<double>(geom.fillVerts[i]),
-                                                  oy + static_cast<double>(geom.fillVerts[i + 1]), alt);
+                const double fillWx = ox + static_cast<double>(geom.fillVerts[i]);
+                const double fillWy = oy + static_cast<double>(geom.fillVerts[i + 1]);
+                const float alt = useElev ? geom.fillAlt[vi] : overlaySurfaceAlt(fillWx, fillWy);
+                const float md = useElev ? geom.fillMode[vi] : (drapeOverlayToTerrain ? 1.0f : 0.0f);
+                const Vec3 p = worldXYToCartesian(fillWx, fillWy, alt);
                 globeAabbExtend(bb, p);
                 pushGlobeFillVert(verts, static_cast<float>(p.x - anchor.x),
                                   static_cast<float>(p.y - anchor.y),
@@ -3580,9 +3665,10 @@ void Renderer::uploadGlobeVecChunks(VectorLayer &vl) {
                 for (int c = 0; c < cornerN; ++c) {
                     const int vertIdx = firstVert + 2 * c; // 每角首顶点（角两顶点共享同高程）
                     const float *v = srcVerts.data() + size_t(vertIdx) * kLineFloatsPerVertex;
-                    const float alt = useElev ? altArr[vertIdx] : 0.0f;
-                    const Vec3 p = worldXYToCartesian(ox + static_cast<double>(v[0]),
-                                                      oy + static_cast<double>(v[1]), alt);
+                    const double strokeWx = ox + static_cast<double>(v[0]);
+                    const double strokeWy = oy + static_cast<double>(v[1]);
+                    const float alt = useElev ? altArr[vertIdx] : overlaySurfaceAlt(strokeWx, strokeWy);
+                    const Vec3 p = worldXYToCartesian(strokeWx, strokeWy, alt);
                     globeAabbExtend(bb, p);
                     pts[c] = Vec3{p.x - anchor.x, p.y - anchor.y, p.z - anchor.z};
                 }
@@ -3602,7 +3688,7 @@ void Renderer::uploadGlobeVecChunks(VectorLayer &vl) {
                     }
                     const int vertIdx = firstVert + 2 * ci;
                     const float *v = srcVerts.data() + size_t(vertIdx) * kLineFloatsPerVertex;
-                    const float md = useElev ? modeArr[vertIdx] : 0.0f;
+                    const float md = useElev ? modeArr[vertIdx] : (drapeOverlayToTerrain ? 1.0f : 0.0f);
                     pushGlobeStrokeVert(rangeVerts, prevV, cur, nextV, +1.0f, v[4], v[5], v[6], v[7], md);
                     pushGlobeStrokeVert(rangeVerts, prevV, cur, nextV, -1.0f, v[4], v[5], v[6], v[7], md);
                 }
@@ -3659,10 +3745,11 @@ void Renderer::uploadGlobeVecChunks(VectorLayer &vl) {
             globeAabbInit(bb);
             verts.reserve((ptEnd - ptFirst) * kMarkerSegments * 3 * kGlobePointFloatsPerVertex);
             for (size_t i = ptFirst; i < ptEnd; ++i) {
-                const float alt = useElev ? geom.pointAlt[i] : 0.0f;
-                const float md = useElev ? geom.pointMode[i] : 0.0f;
-                const Vec3 p = worldXYToCartesian(ox + static_cast<double>(geom.pointCoords[2 * i]),
-                                                  oy + static_cast<double>(geom.pointCoords[2 * i + 1]), alt);
+                const double pointWx = ox + static_cast<double>(geom.pointCoords[2 * i]);
+                const double pointWy = oy + static_cast<double>(geom.pointCoords[2 * i + 1]);
+                const float alt = useElev ? geom.pointAlt[i] : overlaySurfaceAlt(pointWx, pointWy);
+                const float md = useElev ? geom.pointMode[i] : (drapeOverlayToTerrain ? 1.0f : 0.0f);
+                const Vec3 p = worldXYToCartesian(pointWx, pointWy, alt);
                 globeAabbExtend(bb, p);
                 const Vec3 c{p.x - anchor.x, p.y - anchor.y, p.z - anchor.z};
                 for (int s = 0; s < kMarkerSegments; ++s) {
@@ -3687,10 +3774,11 @@ void Renderer::uploadGlobeVecChunks(VectorLayer &vl) {
             globeAabbInit(bb);
             verts.reserve((ptEnd - ptFirst) * 6 * kGlobeIconFloatsPerVertex);
             for (size_t i = ptFirst; i < ptEnd; ++i) {
-                const float alt = useElev ? geom.pointAlt[i] : 0.0f;
-                const float md = useElev ? geom.pointMode[i] : 0.0f;
-                const Vec3 p = worldXYToCartesian(ox + static_cast<double>(geom.pointCoords[2 * i]),
-                                                  oy + static_cast<double>(geom.pointCoords[2 * i + 1]), alt);
+                const double pointWx = ox + static_cast<double>(geom.pointCoords[2 * i]);
+                const double pointWy = oy + static_cast<double>(geom.pointCoords[2 * i + 1]);
+                const float alt = useElev ? geom.pointAlt[i] : overlaySurfaceAlt(pointWx, pointWy);
+                const float md = useElev ? geom.pointMode[i] : (drapeOverlayToTerrain ? 1.0f : 0.0f);
+                const Vec3 p = worldXYToCartesian(pointWx, pointWy, alt);
                 globeAabbExtend(bb, p);
                 const Vec3 c{p.x - anchor.x, p.y - anchor.y, p.z - anchor.z};
                 pushGlobeIconVert(verts, c, -1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, md); // 左上
@@ -3744,6 +3832,10 @@ void Renderer::uploadGlobeVecChunks(VectorLayer &vl) {
     if (vl.globeUploadFeat >= nSpans && vl.globeUploadPoint >= ptN &&
         vl.globeUploadExtrude >= geom.extrudeVerts.size()) {
         vl.globeUploadDone = true;
+        if (drapeOverlayToTerrain) {
+            // @Jin 记录本次 overlay 贴地采样所对应的 DEM 修订号；后续相关 DEM 到达会触发一次重烘焙。
+            vl.globeOverlayTerrainRevision = terrainCacheRevision_;
+        }
         // streamingUpload 为两通路共用的 UI 标志：几何接管时置位，此处归零 → 加载胶囊覆盖 3D 流式全程
         vl.streamingUpload.store(false);
         LOGI("[GlobeVec] 3D 流式上传完成: feats=%zu fillChunks=%zu outlineChunks=%zu lineChunks=%zu pointChunks=%zu iconChunks=%zu pts=%zu cost=%lldms",
@@ -3789,6 +3881,11 @@ bool Renderer::renderGlobeVectors3D(const Navigator::Camera3D &cam, const Matrix
         if (!vectorLayerShown(vl, camLevel) || vl.geom.empty()) continue;
         // P2.e 分帧流式上传：未完成每帧推进一个预算片并请求续绘（图斑整块整块长出）；
         // 完成后顶点纯几何（相对固定锚点、alt=0 烘焙），平移与缩放均零重建零重传。
+        if (overlayNeedsTerrainRebake(vl)) {
+            // @Jin 太白山样例可能先显示在椭球面，DEM 到达后按新高度重新上传，下一轮上传完成前连续请求重绘。
+            resetGlobeVectorUpload(vl, true);
+            needRedraw = true;
+        }
         if (!vl.globeUploadDone) {
             uploadGlobeVecChunks(vl);
             needRedraw = true;

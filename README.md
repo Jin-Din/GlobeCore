@@ -666,3 +666,9 @@ cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build b
 | OpenSSL | 1.1.1w | Apache-style 2.0（并入 libcurl.a） |
 | libcurl | 8.4.0 | curl |
 | boost（仅头文件，libkml 依赖） | — | BSL-1.0 |
+### @Jin 动态叠加层地形贴合与 Mars3D 地形源切换（未发版追加）
+
+- @Jin 3D 动态 overlay（点、折线、面、billboard 图标）上传球面 VBO 时改为按经纬度采样当前 DEM，顶点烘焙为“地形高度 + 8m 防共面偏移”，并使用 baked-height mode，避免原先统一沿椭球法向抬升导致的埋地/悬空。
+- @Jin 新 DEM 块到达后，Renderer 按 `terrainCacheRevision` 和 overlay bbox 判断是否需要重传 3D VBO；样例若早于地形创建，地形到达后会自动重新贴合，不影响普通文件矢量层的既有高程语义。
+- @Jin Harmony Demo 左上角新增“地形源”切换：默认 `http://210.74.129.84:8520/.../terrain/cesium`，可切到 `https://data.mars3d.cn/terrain`；两源使用独立缓存目录，Mars3D 使用更保守并发 3 和官网 Referer。
+- @Jin Harmony Demo 新增“太白山贴合”样例按钮，自动进入 3D、定位太白山、开启地形，并叠加点、折线、面和内存生成图标，用于真机验证矢量/图标与 quantized-mesh 地表的贴合效果。
